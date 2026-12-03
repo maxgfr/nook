@@ -1,7 +1,7 @@
 /**
  * The vault — the only API the interface consumes.
  *
- * Everything underneath (IndexedDB, AES-GCM, the tree, the migrations) is a
+ * Everything underneath (IndexedDB, pqbox, the tree, the migrations) is a
  * detail `src/ui` is not allowed to know. A test enforces it: see
  * `core/architecture.test.ts`.
  *
@@ -21,13 +21,12 @@ import { openJson, sealJson, type Envelope } from './crypto/envelope'
 import {
   createVault,
   generateMasterKey,
-  generateMasterMaterial,
-  importMasterKey,
   openVault,
   passphraseProtection,
   readVaultMeta,
   replaceProtection,
   unlockVault,
+  type MasterKey,
   type Protection,
   type VaultMeta,
 } from './crypto/keys'
@@ -158,12 +157,12 @@ export class Vault {
   // code at runtime and therefore cannot simply be erased by a transpiler
   // transpiler that only strips types.
   readonly #db: IDBDatabase
-  #key: CryptoKey
+  #key: MasterKey
   #meta: VaultMeta
   #index: VaultIndex
   readonly #listeners = new Set<() => void>()
 
-  private constructor(db: IDBDatabase, key: CryptoKey, meta: VaultMeta, index: VaultIndex) {
+  private constructor(db: IDBDatabase, key: MasterKey, meta: VaultMeta, index: VaultIndex) {
     this.#db = db
     this.#key = key
     this.#meta = meta
@@ -207,7 +206,7 @@ export class Vault {
     return Vault.#load(db, key)
   }
 
-  static async #load(db: IDBDatabase, key: CryptoKey): Promise<Vault> {
+  static async #load(db: IDBDatabase, key: MasterKey): Promise<Vault> {
     const meta = await readVaultMeta(db)
     if (!meta) throw new Error('The vault record disappeared while opening.')
 
@@ -617,13 +616,9 @@ export class Vault {
       throw new Error('This vault is already protected by a passphrase.')
     }
 
-    const material = generateMasterMaterial()
-    try {
-      const protection = await passphraseProtection(passphrase, material, defaultKdfParams())
-      await this.#rotate(await importMasterKey(material), protection)
-    } finally {
-      material.fill(0)
-    }
+    const nextKey = generateMasterKey()
+    const protection = await passphraseProtection(passphrase, nextKey, defaultKdfParams())
+    await this.#rotate(nextKey, protection)
   }
 
   /** Goes back to device protection, rotating the key just the same. */
@@ -631,7 +626,7 @@ export class Vault {
     if (this.#meta.protection.kind !== 'passphrase') {
       throw new Error('This vault is not protected by a passphrase.')
     }
-    const deviceKey = await generateMasterKey()
+    const deviceKey = generateMasterKey()
     await this.#rotate(deviceKey, { kind: 'device' }, deviceKey)
   }
 
@@ -643,7 +638,7 @@ export class Vault {
    * encrypted with a key the vault record does not describe — that is, notes
    * nobody can ever open again.
    */
-  async #rotate(nextKey: CryptoKey, protection: Protection, deviceKey?: CryptoKey): Promise<void> {
+  async #rotate(nextKey: MasterKey, protection: Protection, deviceKey?: MasterKey): Promise<void> {
     const entries: BatchEntry[] = []
     for (const id of Object.keys(this.#index.docs)) {
       const doc = await this.readDoc(id)
@@ -679,7 +674,11 @@ export class Vault {
     await writeBatch(this.#db, entries)
     await replaceProtection(this.#db, meta, deviceKey ? { deviceKey } : {})
 
+    // The retired key encrypts nothing any more; its bytes are overwritten
+    // rather than left for the garbage collector.
+    const retired = this.#key
     this.#key = nextKey
+    retired.fill(0)
     this.#meta = meta
     this.#emit()
   }

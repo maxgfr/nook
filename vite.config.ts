@@ -53,12 +53,10 @@ function policy(img: string, frame: string): string {
     "form-action 'none'",
     "connect-src 'none'",
     // `wasm-unsafe-eval` allows compiling WebAssembly, and nothing else — it
-    // does NOT permit `eval()` or `new Function()`. Argon2id, which turns the
-    // passphrase into a key, is a WebAssembly module, and Chrome refuses to
-    // compile it under `script-src 'self'` alone. The alternative was to fall
-    // back on PBKDF2, trading real resistance to GPU cracking for a directive
-    // that buys nothing here: the no-network promise rests on `connect-src`,
-    // which is untouched.
+    // does NOT permit `eval()` or `new Function()`. All of Nook's cryptography
+    // is pqbox, compiled to WebAssembly and bundled, and Chrome refuses to
+    // compile it under `script-src 'self'` alone. The no-network promise rests
+    // on `connect-src`, which is untouched.
     "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self' 'unsafe-inline'",
     img,
@@ -270,6 +268,10 @@ export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: ['./vitest.setup.ts'],
+    // Argon2id at pqbox's costs (64 MiB, three passes) takes about half a
+    // second per derivation, and a share test derives up to three times: the
+    // default five seconds is too close on a busy runner.
+    testTimeout: 20_000,
     // The bump script is included because it decides a number nobody reads back
     // afterwards: an off-by-one there is only discovered by an interface
     // claiming a version that was never released.

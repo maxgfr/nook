@@ -172,10 +172,9 @@ export function ShareDialog({
                 // read is a suggestion you cannot write down or pass on, and it
                 // has to leave this screen by some other route than the link.
                 <p className="mt-1 text-xs text-ink-faint">
-                  Six words drawn at random — {SUGGESTION_BITS} bits, from{' '}
-                  <code className="font-mono">crypto.getRandomValues</code>. Copy it somewhere
-                  before you close this: Nook keeps no record of it, and cannot open the share
-                  without it.
+                  Six words drawn at random — {SUGGESTION_BITS} bits, from the system’s secure
+                  random generator, via pqbox. Copy it somewhere before you close this: Nook keeps
+                  no record of it, and cannot open the share without it.
                 </p>
               )}
             </Field>

@@ -1,3 +1,4 @@
+import { generateKey } from 'pqbox'
 import { describe, expect, it } from 'vitest'
 import {
   DecryptionError,
@@ -10,8 +11,10 @@ import {
   sealJson,
 } from './envelope'
 
-function key() {
-  return crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+// Async like the WebCrypto keys these tests were written for: `await` on a
+// plain value is harmless, and the tests read the same either way.
+async function key() {
+  return generateKey()
 }
 
 const bytes = (text: string) => new TextEncoder().encode(text)
@@ -34,7 +37,9 @@ describe('sealed envelope', () => {
 
     expect(text(sealed.ct)).not.toContain('4271')
     expect(sealed.v).toBe(ENVELOPE_VERSION)
-    expect(sealed.iv).toHaveLength(12)
+    // A pqbox AEAD object: "PQB", its format version, the AEAD type, then
+    // XChaCha20-Poly1305 as the cipher.
+    expect([...sealed.ct.subarray(0, 6)]).toEqual([0x50, 0x51, 0x42, 0x02, 0x31, 0x01])
   })
 
   it('draws a fresh nonce on every write', async () => {
@@ -47,7 +52,6 @@ describe('sealed envelope', () => {
     // Two encryptions of the same text must be indistinguishable from one
     // another to whoever reads the disk: without a fresh nonce they would be identical
     // and would reveal that no change had taken place.
-    expect(first.iv).not.toEqual(second.iv)
     expect(first.ct).not.toEqual(second.ct)
   })
 
@@ -70,8 +74,10 @@ describe('sealed envelope', () => {
     const k = await key()
     const sealed = await seal(k, bytes('solde : 1000'), 'docs/abc')
 
+    // The last byte: inside the authentication tag, past every header field.
     const corrupted = new Uint8Array(sealed.ct)
-    corrupted.set([(corrupted[0] ?? 0) ^ 0xff], 0)
+    const last = corrupted.length - 1
+    corrupted.set([(corrupted[last] ?? 0) ^ 0x01], last)
 
     await expect(open(k, { ...sealed, ct: corrupted }, 'docs/abc')).rejects.toThrow(DecryptionError)
   })
@@ -81,6 +87,14 @@ describe('sealed envelope', () => {
     const sealed = await seal(k, bytes('secret'), 'docs/abc')
 
     await expect(open(k, { ...sealed, v: 99 }, 'docs/abc')).rejects.toThrow(/version 99/)
+    // Version 1 was WebCrypto AES-GCM: refused, not guessed at.
+    await expect(open(k, { ...sealed, v: 1 }, 'docs/abc')).rejects.toThrow(/version 1\b/)
+  })
+
+  it('refuses a key that is not a 32-byte key', async () => {
+    const sealed = await seal(await key(), bytes('secret'), 'docs/abc')
+
+    await expect(open(new Uint8Array(16), sealed, 'docs/abc')).rejects.toThrow(DecryptionError)
   })
 
   it('refuses a record that is not an envelope', async () => {
@@ -95,7 +109,7 @@ describe('sealed envelope', () => {
     const sealed = await seal(await key(), bytes('x'), 'docs/abc')
 
     expect(isEnvelope(sealed)).toBe(true)
-    expect(isEnvelope({ v: 1, iv: [1, 2, 3], ct: [4] })).toBe(false)
+    expect(isEnvelope({ v: 2, ct: [4] })).toBe(false)
     expect(isEnvelope(null)).toBe(false)
     expect(isEnvelope('enveloppe')).toBe(false)
   })
@@ -111,8 +125,8 @@ describe('sealed envelope', () => {
 
   it('reports content that decrypted but is unreadable', async () => {
     const k = await key()
-    // The GCM tag will be valid: the content really is ours, but it is
-    // is not JSON. That is a serialisation bug, and the message should say so.
+    // The tag will be valid: the content really is ours, but it is not
+    // JSON. That is a serialisation bug, and the message should say so.
     const sealed = await seal(k, bytes('{ this is not JSON'), 'docs/abc')
 
     await expect(openJson(k, sealed, 'docs/abc')).rejects.toThrow(/invalid JSON/)

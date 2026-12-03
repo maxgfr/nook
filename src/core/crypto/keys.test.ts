@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { openDatabase, read, remove, write } from '../storage/idb'
-import { createVault, openVault, readVaultMeta, VaultError } from './keys'
+import { createVault, openVault, readVaultMeta, VAULT_SCHEMA, VaultError } from './keys'
 import { open, seal } from './envelope'
 
 let counter = 0
@@ -26,22 +26,19 @@ describe('coffre', () => {
     const key = await createVault(db, new Date(CREATED_AT))
 
     expect(await readVaultMeta(db)).toEqual({
-      schema: 1,
+      schema: VAULT_SCHEMA,
       protection: { kind: 'device' },
       createdAt: CREATED_AT,
     })
     expect(text(await open(key, await seal(key, bytes('test'), 'docs/a'), 'docs/a'))).toBe('test')
   })
 
-  it('produces a key JavaScript cannot read', async () => {
-    const db = await freshDatabase()
+  it('produces a random 256-bit key, a new one for every vault', async () => {
+    const first = await createVault(await freshDatabase())
+    const second = await createVault(await freshDatabase())
 
-    const key = await createVault(db)
-
-    // The heart of the promise: not even code running inside the page can
-    // exfiltrate the key's bytes.
-    expect(key.extractable).toBe(false)
-    await expect(crypto.subtle.exportKey('raw', key)).rejects.toThrow()
+    expect(first).toHaveLength(32)
+    expect(first).not.toEqual(second)
   })
 
   it('refuses to overwrite an existing vault', async () => {
@@ -75,14 +72,25 @@ describe('coffre', () => {
     await expect(openVault(db)).rejects.toThrow(/unrecoverable|export/)
   })
 
-  it('refuses a vault written by a newer version', async () => {
+  it('says so when the stored key is damaged', async () => {
+    const db = await freshDatabase()
+    await createVault(db)
+
+    await write(db, 'meta', 'deviceKey', new Uint8Array(16))
+
+    await expect(openVault(db)).rejects.toThrow(/unrecoverable|export/)
+  })
+
+  it.each([1, 3])('refuses a vault record in schema %i', async (schema) => {
     const db = await freshDatabase()
     await createVault(db)
 
     const meta = await read<Record<string, unknown>>(db, 'meta', 'vault')
-    await write(db, 'meta', 'vault', { ...meta, schema: 2 })
+    await write(db, 'meta', 'vault', { ...meta, schema })
 
-    await expect(openVault(db)).rejects.toThrow(/newer version/)
+    // Schema 1 held a WebCrypto key; a later schema is one this build cannot
+    // know. Neither is guessed at.
+    await expect(openVault(db)).rejects.toThrow(new RegExp(`schema ${schema}`))
   })
 
   it("keeps two devices' vaults apart", async () => {

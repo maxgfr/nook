@@ -14,9 +14,10 @@
  *   them whenever they like, with this program or another one.
  * - **The passphrase is the only real protection**, and it is recommended
  *   rather than required. With one, a share is exactly as strong as the words
- *   chosen for it — the same Argon2id and the same AES-GCM that protect the
- *   vault. Without one it is not protected at all, and `kdf: null` says so in
- *   the payload so that both ends can tell the reader which they are holding.
+ *   chosen for it — the same Argon2id and XChaCha20-Poly1305, via pqbox, that
+ *   protect the vault. Without one it is not protected at all, and `kdf: null`
+ *   says so in the payload so that both ends can tell the reader which they are
+ *   holding.
  *   A *short* passphrase is the one thing refused outright: it looks like
  *   protection without being any, which is worse than choosing to send a page
  *   in the clear on purpose.
@@ -28,12 +29,13 @@
  */
 
 import { fromBase64, fromBase64Url, toBase64, toBase64Url } from './base64'
-import { openJson, sealJson, type Envelope } from './crypto/envelope'
+import { ENVELOPE_VERSION, openJson, sealJson, type Envelope } from './crypto/envelope'
 import { checkPassphrase, defaultKdfParams, deriveWrappingKey, type KdfParams } from './crypto/kdf'
 import type { JsonValue } from './model/types'
 
 export const SHARE_FORMAT = 'nook-share'
-export const SHARE_VERSION = 1
+/** Version 1 used WebCrypto AES-GCM and is no longer read. */
+export const SHARE_VERSION = 2
 
 /** Where the reader's copy of Nook expects to find a shared page. */
 export const SHARE_ROUTE = '#/read/'
@@ -72,12 +74,10 @@ export type SharedPage = {
   readonly note?: string
 }
 
+/** The costs are not here: they are constants of the share version (see `kdf.ts`). */
 export type ShareKdf = {
   readonly algorithm: 'argon2id'
   readonly salt: string
-  readonly memoryKiB: number
-  readonly iterations: number
-  readonly parallelism: number
 }
 
 /** What actually travels: the parameters needed to derive the key, and the box. */
@@ -94,7 +94,7 @@ export type SharePayload = {
    * interface is required to say so on both ends.
    */
   readonly kdf: ShareKdf | null
-  readonly iv?: string
+  /** The page: pqbox ciphertext with a passphrase, plain JSON without one, in base64. */
   readonly ct: string
 }
 
@@ -107,7 +107,7 @@ export class ShareError extends Error {
   override readonly name = 'ShareError'
 }
 
-const CONTEXT = `share/v${SHARE_VERSION}`
+const CONTEXT = 'share'
 
 /**
  * @param passphrase An empty string makes an **unencrypted** share: the page
@@ -133,19 +133,17 @@ export async function packShare(page: SharedPage, passphrase: string): Promise<S
   // produce the same key, or cracking one would crack the other.
   const kdf = defaultKdfParams()
   const key = await deriveWrappingKey(passphrase, kdf)
-  const sealed = await sealJson(key, page as unknown as JsonValue, CONTEXT)
+  let sealed: Envelope
+  try {
+    sealed = await sealJson(key, page as unknown as JsonValue, CONTEXT)
+  } finally {
+    key.fill(0)
+  }
 
   return {
     format: SHARE_FORMAT,
     version: SHARE_VERSION,
-    kdf: {
-      algorithm: 'argon2id',
-      salt: toBase64(kdf.salt),
-      memoryKiB: kdf.memoryKiB,
-      iterations: kdf.iterations,
-      parallelism: kdf.parallelism,
-    },
-    iv: toBase64(sealed.iv),
+    kdf: { algorithm: 'argon2id', salt: toBase64(kdf.salt) },
     ct: toBase64(sealed.ct),
   }
 }
@@ -171,17 +169,17 @@ export async function unpackShare(payload: SharePayload, passphrase: string): Pr
   }
 
   const kdf = kdfFrom(payload)
+  const envelope: Envelope = { v: ENVELOPE_VERSION, ct: bytesFrom(payload.ct, 'contents') }
   const key = await deriveWrappingKey(passphrase, kdf)
-  const envelope: Envelope = {
-    v: SHARE_VERSION,
-    iv: bytesFrom(payload.iv ?? '', 'iv'),
-    ct: bytesFrom(payload.ct, 'contents'),
-  }
 
   // The decryption failure is left to say what it says. A wrong passphrase and
-  // an altered payload are the same event to AES-GCM, and the interface is the
+  // an altered payload are the same event to the AEAD, and the interface is the
   // right place to guess which is likelier.
-  return openJson<SharedPage>(key, envelope, CONTEXT)
+  try {
+    return await openJson<SharedPage>(key, envelope, CONTEXT)
+  } finally {
+    key.fill(0)
+  }
 }
 
 function kdfFrom(payload: SharePayload): KdfParams {
@@ -189,16 +187,10 @@ function kdfFrom(payload: SharePayload): KdfParams {
   if (kdf?.algorithm !== 'argon2id') {
     throw new ShareError('This share uses a key-derivation algorithm Nook does not know.')
   }
-  return {
-    algorithm: 'argon2id',
-    salt: bytesFrom(kdf.salt, 'salt'),
-    memoryKiB: kdf.memoryKiB,
-    iterations: kdf.iterations,
-    parallelism: kdf.parallelism,
-  }
+  return { algorithm: 'argon2id', salt: bytesFrom(kdf.salt, 'salt') }
 }
 
-function bytesFrom(text: string, what: string): Uint8Array<ArrayBuffer> {
+function bytesFrom(text: string, what: string): Uint8Array {
   if (typeof text !== 'string' || text === '') {
     throw new ShareError(`This share is missing its ${what}.`)
   }
