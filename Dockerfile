@@ -40,7 +40,7 @@ RUN pnpm check:network
 
 # --- Serve ------------------------------------------------------------------
 
-FROM nginx:1.27-alpine AS serve
+FROM nginx:1.31-alpine AS serve
 
 # nginx's stock image writes its pid and caches under /var, which a read-only
 # root filesystem forbids; this config keeps it to /tmp so the container can be
