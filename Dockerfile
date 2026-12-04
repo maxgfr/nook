@@ -13,15 +13,19 @@
 
 # --- Build ------------------------------------------------------------------
 
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 
 WORKDIR /app
-RUN corepack enable
 
 # The manifest first, so a change to the source does not re-resolve every
 # dependency. `--frozen-lockfile` makes the build fail rather than quietly
 # resolve something the lockfile did not describe.
 COPY package.json pnpm-lock.yaml ./
+
+# Node 25 and later no longer ship corepack, so pnpm is installed with npm, at
+# exactly the version `packageManager` pins in package.json (any `+sha…`
+# integrity suffix stripped, since npm does not understand it).
+RUN npm install -g "$(node -p "require('./package.json').packageManager.split('+')[0]")"
 RUN pnpm install --frozen-lockfile
 
 COPY . .
