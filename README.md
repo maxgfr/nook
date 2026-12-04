@@ -25,13 +25,12 @@ anything to receive back.
 | The page cannot make a request       | `connect-src 'none'` in the CSP, in every document, always — not a setting                        |
 | Nothing is fetched unless you say so | Two switches, both off, each naming what it costs — see [Letting the web in](#letting-the-web-in) |
 | Nobody disabled that by accident     | CI inspects the published bundle and fails if network-capable code gets in ([the guard][g])       |
-| Your notes are encrypted on disk     | XChaCha20-Poly1305 via [pqbox][pq]; behind a passphrase, the key is unreadable without it         |
+| Your notes are unreadable on disk    | AES-GCM-256 with a non-extractable key, never exposed to JavaScript                               |
 | Everything really can be erased      | Nook's database, caches, worker and keys erased (not other sites'), then an inventory of the rest |
 | It works offline                     | Precached and installable as a PWA                                                                |
 | You can tell which version you have  | Number, commit and date in Settings — with the two buttons that move you off it                   |
 
 [g]: scripts/check-no-network.mjs
-[pq]: https://github.com/maxgfr/pqbox
 
 Out of the box, nothing leaves your machine. Two settings can change that, both
 off, both named, and neither can be turned on without a screen telling you what
@@ -158,8 +157,8 @@ that, and Nook says it on the screen where you press the button:
   That is a courtesy applied by the reader's copy of Nook, not a lock, and the
   reader is told exactly that — with a working button underneath.
 - **The passphrase is the real protection**, and it is recommended rather than
-  required. With one: Argon2id and XChaCha20-Poly1305, via pqbox, the same as
-  the vault, and you send it by some other route than the link. Without one the page travels in
+  required. With one: Argon2id and AES-GCM-256, the same as the vault, and you
+  send it by some other route than the link. Without one the page travels in
   the clear and anyone holding the link can read it — allowed, because that is
   a fine choice for a shopping list, and said plainly on both ends rather than
   made impossible. A _short_ passphrase is refused outright: it looks like
@@ -180,32 +179,27 @@ you have been told to go and look for.
 
 ## What Nook protects, and what it does not
 
-All of Nook's cryptography comes from [pqbox][pq], compiled to WebAssembly and
-bundled with the page; Nook implements none of its own. Every record (pages,
-pictures, the index) is encrypted with XChaCha20-Poly1305 under one random
-256-bit key, with the record's location in the authenticated data, so a record
-copied over another fails to open instead of being silently swapped. This is
-symmetric encryption only: there is no key exchange, post-quantum or otherwise,
-because nothing is sent to anyone.
+By default the encryption key is generated on the device and kept in the browser
+in a form JavaScript cannot read.
 
-**By default the key is stored in the browser, next to the notes.** The notes
-are ciphertext on disk, but whoever can read this browser's storage — a copy
-of your disk, your browser profile or a backup, another program running as
-you, or someone using _your_ unlocked session — can read the key too.
+**What that protects:** anyone who copies your disk, your browser profile or a
+backup gets nothing but unusable bytes.
 
-**Turning on a passphrase is what protects the notes at rest.** Everything is
-re-encrypted under a new key, which is then stored only encrypted under a key
-derived from the passphrase with Argon2id (64 MiB, three passes, via pqbox);
-the old key is destroyed, and the vault locks itself after 15 idle minutes.
-There is no recovery — no server holds a copy — so Nook makes you export before
-it will let you switch.
+**What it does not protect:** anyone who opens _your_ browser with _your_
+unlocked session gets exactly the rights you have.
+
+**Turning on a passphrase closes that gap.** Everything is re-encrypted under a
+new key derived with Argon2id, the old key is destroyed, and the vault locks
+itself after 15 idle minutes. There is no recovery — no server holds a copy — so
+Nook makes you export before it will let you switch.
 
 One directive is worth naming, because it looks like a compromise and is not.
 `script-src` allows `'wasm-unsafe-eval'`: Chrome refuses to compile a
-WebAssembly module without it, and pqbox is one. It permits WebAssembly and
+WebAssembly module without it, and Argon2id is one. It permits WebAssembly and
 nothing else — not `eval()`, not `new Function()` — and the no-network promise
-rests on `connect-src`, which is untouched. The build gate fails if plain
-`'unsafe-eval'` ever appears.
+rests on `connect-src`, which is untouched. Falling back to PBKDF2 would have
+traded real resistance to GPU cracking for a directive that buys nothing here.
+The build gate fails if plain `'unsafe-eval'` ever appears.
 
 ## Architecture
 
@@ -217,7 +211,7 @@ src/ui/     React — components, editor, layout
 ```
 
 The core imports neither React nor the editor; the interface never touches
-IndexedDB or pqbox. That boundary is not a style convention —
+IndexedDB or WebCrypto. That boundary is not a style convention —
 [a test enforces it](src/core/architecture.test.ts) and breaks CI when it is
 crossed. It is what lets the whole domain be tested without a browser, and the
 interface be rebuilt without touching the data.

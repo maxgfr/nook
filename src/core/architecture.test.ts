@@ -65,7 +65,7 @@ describe('core / UI boundary', () => {
     expect(offenders, `The core must stay independent of ${why}.`).toEqual([])
   })
 
-  it('the interface never talks directly to IndexedDB, WebCrypto or pqbox', () => {
+  it('the interface never talks directly to IndexedDB or WebCrypto', () => {
     let uiFiles: string[]
     try {
       uiFiles = sourceFiles(UI)
@@ -79,7 +79,6 @@ describe('core / UI boundary', () => {
       const found: string[] = []
       if (/\bindexedDB\b/.test(source)) found.push('indexedDB')
       if (/\bcrypto\.subtle\b/.test(source)) found.push('crypto.subtle')
-      if (importsOf(source).includes('pqbox')) found.push('pqbox')
       return found.map((api) => `${relative(SRC, file)} uses ${api}`)
     })
 

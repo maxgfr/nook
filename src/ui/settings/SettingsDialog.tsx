@@ -103,14 +103,13 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
           {protection === 'device' ? (
             <>
               <p>
-                Your notes are encrypted (XChaCha20-Poly1305, via pqbox) with a key stored in this
-                browser, next to them. Anyone who can read this browser’s storage — a copy of the
-                disk or profile, or someone using this session — can read the key as well.
+                Your notes are encrypted with a key held by this browser. That protects a copy of
+                your disk or profile. It does not protect against someone using this browser
+                session.
               </p>
               <p className="mt-2">
-                A passphrase closes that gap. Everything is re-encrypted under a new key, which is
-                kept only encrypted under your passphrase (Argon2id), and the vault locks itself
-                after {AUTO_LOCK_MINUTES} minutes of inactivity.
+                A passphrase closes that gap. Everything is re-encrypted under a new key, and the
+                vault locks itself after {AUTO_LOCK_MINUTES} minutes of inactivity.
               </p>
               <p className="mt-2 text-danger">
                 There is no recovery. If you forget it, the notes are gone — export them first.

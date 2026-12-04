@@ -71,8 +71,8 @@ export function ReaderView({
     try {
       setPage(await unpackShare(decodeShare(payload), passphrase))
     } catch (cause) {
-      // A wrong passphrase and an altered payload are the same event to the
-      // AEAD. The likelier of the two by a wide margin is a typo, so that is
+      // A wrong passphrase and an altered payload are the same event to
+      // AES-GCM. The likelier of the two by a wide margin is a typo, so that is
       // what the message says — while `unpackShare` stays exact about what it
       // actually knows.
       setError(

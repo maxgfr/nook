@@ -25,7 +25,11 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-/** The bytes behind a base64 string. `atob` throws on anything that is not base64. */
+/**
+ * Returns a view over a plain `ArrayBuffer` — the `Bytes` of `crypto/envelope`.
+ * WebCrypto refuses anything that might be backed by shared memory, so saying
+ * so in the type is what stops the mistake reaching a call to `decrypt`.
+ */
 export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   const binary = atob(text)
   const bytes = new Uint8Array(binary.length)

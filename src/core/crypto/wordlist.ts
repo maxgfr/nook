@@ -17,8 +17,8 @@
  * forgets to do it is indistinguishable from the version that does.
  *
  * Eight bits a word, six words: 48 bits of entropy, every bit of it from
- * pqbox's random generator (`randomBytes` in `envelope.ts`). Against Argon2id
- * at the settings in `kdf.ts` that is not brute-forceable by anyone.
+ * `crypto.getRandomValues`. Against Argon2id at the settings in `kdf.ts` that
+ * is not brute-forceable by anyone.
  */
 
 import { randomBytes } from './envelope'
