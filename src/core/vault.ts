@@ -23,8 +23,8 @@ import {
   generateMasterKey,
   openVault,
   passphraseProtection,
+  protectionEntries,
   readVaultMeta,
-  replaceProtection,
   unlockVault,
   type MasterKey,
   type Protection,
@@ -636,7 +636,9 @@ export class Vault {
    * Every record and the protection itself are written in a single
    * transaction. Splitting them would allow a state where the data is
    * encrypted with a key the vault record does not describe — that is, notes
-   * nobody can ever open again.
+   * nobody can ever open again. All the sealing is finished before that
+   * transaction opens: awaiting anything else inside it would let IndexedDB
+   * commit it half-written.
    */
   async #rotate(nextKey: MasterKey, protection: Protection, deviceKey?: MasterKey): Promise<void> {
     const entries: BatchEntry[] = []
@@ -671,8 +673,8 @@ export class Vault {
     })
 
     const meta: VaultMeta = { ...this.#meta, protection }
+    entries.push(...protectionEntries(meta, deviceKey ? { deviceKey } : {}))
     await writeBatch(this.#db, entries)
-    await replaceProtection(this.#db, meta, deviceKey ? { deviceKey } : {})
 
     // The retired key encrypts nothing any more; its bytes are overwritten
     // rather than left for the garbage collector.

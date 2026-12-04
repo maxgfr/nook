@@ -7,8 +7,10 @@ import {
   read,
   readAll,
   remove,
+  StorageError,
   write,
   writeBatch,
+  type BatchEntry,
 } from './idb'
 
 /**
@@ -114,6 +116,64 @@ describe('base locale', () => {
       const db = await freshDatabase()
 
       await expect(writeBatch(db, [])).resolves.toBeUndefined()
+    })
+
+    it('writes nothing at all when an entry fails partway through', async () => {
+      const db = await freshDatabase()
+      await write(db, 'docs', 'kept', 'before')
+
+      // A function cannot be structured-cloned, so the second `put` throws
+      // synchronously — after the first one has already been queued.
+      const batch = writeBatch(db, [
+        { op: 'put', store: 'docs', key: 'kept', value: 'after' },
+        { op: 'put', store: 'docs', key: 'broken', value: () => undefined },
+        { op: 'put', store: 'index', key: 'index', value: 'never' },
+      ])
+
+      await expect(batch).rejects.toThrow(StorageError)
+      // Neither the write queued before the failure nor the one after it
+      // reached the disk: the batch is all or nothing.
+      expect(await read(db, 'docs', 'kept')).toBe('before')
+      expect(await read(db, 'docs', 'broken')).toBeUndefined()
+      expect(await read(db, 'index', 'index')).toBeUndefined()
+    })
+
+    it('writes nothing at all when an operation is unknown', async () => {
+      const db = await freshDatabase()
+
+      const batch = writeBatch(db, [
+        { op: 'put', store: 'docs', key: 'a', value: 1 },
+        { op: 'erase', store: 'docs', key: 'b' } as unknown as BatchEntry,
+      ])
+
+      await expect(batch).rejects.toThrow(StorageError)
+      expect(await read(db, 'docs', 'a')).toBeUndefined()
+    })
+
+    it('writes nothing at all when a key is invalid', async () => {
+      const db = await freshDatabase()
+
+      // NaN is not a valid IndexedDB key: the second `put` throws a DataError,
+      // and the first one must be rolled back with it.
+      const batch = writeBatch(db, [
+        { op: 'put', store: 'docs', key: 'a', value: 1 },
+        { op: 'put', store: 'docs', key: Number.NaN as unknown as string, value: 2 },
+      ])
+
+      await expect(batch).rejects.toThrow(StorageError)
+      expect(await read(db, 'docs', 'a')).toBeUndefined()
+    })
+
+    it('resolves only once the transaction has completed', async () => {
+      const db = await freshDatabase()
+
+      await writeBatch(db, [{ op: 'put', store: 'docs', key: 'a', value: 1 }])
+
+      // Read through a separate connection: a resolved batch must already be
+      // durable for anyone else, not merely queued on this one.
+      const other = await openDatabase(db.name)
+      expect(await read(other, 'docs', 'a')).toBe(1)
+      other.close()
     })
   })
 

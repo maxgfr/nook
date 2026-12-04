@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Vault } from './vault'
 import { isEnvelope } from './crypto/envelope'
 import { openDatabase, read } from './storage/idb'
@@ -492,5 +492,97 @@ describe('files', () => {
     // pictures do not.
     const reopened = await Vault.unlock('a sentence I will remember', name)
     expect([...((await reopened.readBlob(id))?.bytes ?? [])]).toEqual([...bytes])
+  }, 30_000)
+})
+
+/** Counts the read-write transactions opened while `run` executes. */
+async function readWriteTransactions(run: () => Promise<void>): Promise<number> {
+  const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction')
+  await run()
+  const count = transaction.mock.calls.filter(([, mode]) => mode === 'readwrite').length
+  transaction.mockRestore()
+  return count
+}
+
+/**
+ * Makes writing the vault record throw, as a crash or a full disk would. It
+ * is the last write of a rotation, so everything re-encrypted under the new
+ * key has already been queued when it fails.
+ */
+function failWritingTheVaultRecord(): void {
+  const put = IDBObjectStore.prototype.put
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key?: IDBValidKey,
+  ) {
+    if (this.name === 'meta' && key === 'vault') {
+      throw new DOMException('Simulated failure.', 'QuotaExceededError')
+    }
+    return put.call(this, value, key)
+  })
+}
+
+describe('changing the protection', () => {
+  const PASSPHRASE = 'a sentence I will remember'
+  const BODY = [{ type: 'paragraph', text: 'must survive a failed rotation' }]
+  const bytes = new Uint8Array([7, 7, 7])
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  /** A vault holding one note and one file, under a name we can reopen. */
+  async function populated(): Promise<{ name: string; vault: Vault; id: string; blobId: string }> {
+    const name = `nook-vault-rotate-${++counter}`
+    const vault = await Vault.open(name)
+    const { id } = await vault.createDoc({ title: SECRET_TITLE })
+    await vault.saveDoc(id, { content: BODY })
+    const blobId = await vault.putBlob({ name: 'photo.png', type: 'image/png', bytes })
+    return { name, vault, id, blobId }
+  }
+
+  it('writes the re-encrypted vault and its new protection in one transaction', async () => {
+    const { vault } = await populated()
+
+    expect(await readWriteTransactions(() => vault.enablePassphrase(PASSPHRASE))).toBe(1)
+    expect(await readWriteTransactions(() => vault.disablePassphrase())).toBe(1)
+  }, 30_000)
+
+  it('leaves the vault exactly as it was when turning the passphrase on fails', async () => {
+    const { name, vault, id, blobId } = await populated()
+
+    failWritingTheVaultRecord()
+    await expect(vault.enablePassphrase(PASSPHRASE)).rejects.toThrow()
+    vi.restoreAllMocks()
+
+    // Still usable as it stands, with the key it already had.
+    expect(vault.protection.kind).toBe('device')
+    expect((await vault.readDoc(id)).content).toEqual(BODY)
+    vault.close()
+
+    // And on disk: none of the records re-encrypted under the new key were
+    // kept, so the old device key still opens every one of them.
+    expect((await Vault.inspect(name))?.kind).toBe('device')
+    const reopened = await Vault.open(name)
+    expect((await reopened.readDoc(id)).content).toEqual(BODY)
+    expect([...((await reopened.readBlob(blobId))?.bytes ?? [])]).toEqual([...bytes])
+  }, 30_000)
+
+  it('leaves the vault exactly as it was when turning the passphrase off fails', async () => {
+    const { name, vault, id, blobId } = await populated()
+    await vault.enablePassphrase(PASSPHRASE)
+
+    failWritingTheVaultRecord()
+    await expect(vault.disablePassphrase()).rejects.toThrow()
+    vi.restoreAllMocks()
+
+    expect(vault.protection.kind).toBe('passphrase')
+    vault.close()
+
+    expect((await Vault.inspect(name))?.kind).toBe('passphrase')
+    const reopened = await Vault.unlock(PASSPHRASE, name)
+    expect((await reopened.readDoc(id)).content).toEqual(BODY)
+    expect([...((await reopened.readBlob(blobId))?.bytes ?? [])]).toEqual([...bytes])
   }, 30_000)
 })
