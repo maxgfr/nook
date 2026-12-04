@@ -586,3 +586,92 @@ describe('changing the protection', () => {
     expect([...((await reopened.readBlob(blobId))?.bytes ?? [])]).toEqual([...bytes])
   }, 30_000)
 })
+
+describe('writes during a change of protection', () => {
+  const PASSPHRASE = 'a sentence I will remember'
+  const BEFORE = [{ type: 'paragraph', text: 'written before the change' }]
+  const EDITED = [{ type: 'paragraph', text: 'typed while the key was changing' }]
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  async function populated(): Promise<{ name: string; vault: Vault; id: string }> {
+    const name = `nook-vault-concurrent-${++counter}`
+    const vault = await Vault.open(name)
+    const { id } = await vault.createDoc({ title: SECRET_TITLE })
+    await vault.saveDoc(id, { content: BEFORE })
+    return { name, vault, id }
+  }
+
+  /** Reopens from disk and returns what the note holds under the passphrase. */
+  async function reopenedContent(name: string, id: string): Promise<unknown> {
+    expect((await Vault.inspect(name))?.kind).toBe('passphrase')
+    // The old device key must not open anything any more.
+    await expect(Vault.open(name)).rejects.toThrow()
+    const reopened = await Vault.unlock(PASSPHRASE, name)
+    try {
+      return (await reopened.readDoc(id)).content
+    } finally {
+      reopened.close()
+    }
+  }
+
+  it('makes a save started mid-rotation wait, then seal with the new key', async () => {
+    const { name, vault, id } = await populated()
+
+    // The rotation lists the stored files once it has re-sealed every
+    // document: that is the moment to fire a save, squarely inside it.
+    let save: Promise<unknown> | undefined
+    const getAllKeys = IDBObjectStore.prototype.getAllKeys
+    vi.spyOn(IDBObjectStore.prototype, 'getAllKeys').mockImplementation(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore['getAllKeys']>
+    ) {
+      save ??= vault.saveDoc(id, { content: EDITED })
+      return getAllKeys.apply(this, args)
+    })
+
+    await vault.enablePassphrase(PASSPHRASE)
+    vi.restoreAllMocks()
+    expect(save).toBeDefined()
+    await save
+    vault.close()
+
+    // Sealed with the old key, or with its zeroed bytes, the note would not
+    // open here; overwritten by the rotation, it would hold the old text.
+    expect(await reopenedContent(name, id)).toEqual(EDITED)
+  }, 30_000)
+
+  it('makes a rotation wait for a save already in flight', async () => {
+    const { name, vault, id } = await populated()
+
+    const save = vault.saveDoc(id, { content: EDITED })
+    const rotation = vault.enablePassphrase(PASSPHRASE)
+    await Promise.all([save, rotation])
+    vault.close()
+
+    // Re-encrypted after the save landed, so the rotation carried the edit
+    // across rather than writing back what it had read before it.
+    expect(await reopenedContent(name, id)).toEqual(EDITED)
+  }, 30_000)
+
+  it('answers reads in the order they were asked, with the key in force', async () => {
+    const { name, vault, id } = await populated()
+
+    // Queued in this order: the save, then the read, then — once its key
+    // derivation is done — the rotation. The read therefore sees the save.
+    const [, , seen] = await Promise.all([
+      vault.enablePassphrase(PASSPHRASE),
+      vault.saveDoc(id, { content: EDITED }),
+      vault.readDoc(id),
+    ])
+    expect(seen.content).toEqual(EDITED)
+    // And after the rotation, the same vault reads with the new key.
+    expect(vault.protection.kind).toBe('passphrase')
+    expect((await vault.readDoc(id)).content).toEqual(EDITED)
+    vault.close()
+
+    expect(await reopenedContent(name, id)).toEqual(EDITED)
+  }, 30_000)
+})

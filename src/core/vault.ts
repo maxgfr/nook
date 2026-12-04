@@ -161,6 +161,10 @@ export class Vault {
   #meta: VaultMeta
   #index: VaultIndex
   readonly #listeners = new Set<() => void>()
+  /** Tail of the queue every key-using operation joins — see `#serialised`. */
+  #queue: Promise<void> = Promise.resolve()
+  /** Keys whose bytes have been zeroed. Using one is a bug, and fails loudly. */
+  readonly #retired = new WeakSet<MasterKey>()
 
   private constructor(db: IDBDatabase, key: MasterKey, meta: VaultMeta, index: VaultIndex) {
     this.#db = db
@@ -234,43 +238,54 @@ export class Vault {
     return childrenOf(this.#index, parentId)
   }
 
-  async createDoc(options: { parentId?: DocId | null; title?: string } = {}): Promise<DocSummary> {
-    const parentId = options.parentId ?? null
-    const now = new Date().toISOString()
-    const summary: DocSummary = {
-      id: newId(),
-      parentId,
-      title: options.title ?? '',
-      icon: null,
-      createdAt: now,
-      updatedAt: now,
-      order: nextOrder(this.#index, parentId),
-    }
+  createDoc(options: { parentId?: DocId | null; title?: string } = {}): Promise<DocSummary> {
+    return this.#serialised(async () => {
+      const parentId = options.parentId ?? null
+      const now = new Date().toISOString()
+      const summary: DocSummary = {
+        id: newId(),
+        parentId,
+        title: options.title ?? '',
+        icon: null,
+        createdAt: now,
+        updatedAt: now,
+        order: nextOrder(this.#index, parentId),
+      }
 
-    const next = withFacets(
-      upsert(this.#index, summary),
-      summary.id,
-      buildFacets(summary.title, EMPTY_CONTENT),
-    )
-    await this.#commit(next, [
-      { op: 'put', store: 'docs', key: summary.id, value: { ...summary, content: EMPTY_CONTENT } },
-    ])
-    return summary
+      const next = withFacets(
+        upsert(this.#index, summary),
+        summary.id,
+        buildFacets(summary.title, EMPTY_CONTENT),
+      )
+      await this.#commit(next, [
+        {
+          op: 'put',
+          store: 'docs',
+          key: summary.id,
+          value: { ...summary, content: EMPTY_CONTENT },
+        },
+      ])
+      return summary
+    })
   }
 
-  async readDoc(id: DocId): Promise<Doc> {
+  readDoc(id: DocId): Promise<Doc> {
+    return this.#serialised(() => this.#readDoc(id))
+  }
+
+  async #readDoc(id: DocId): Promise<Doc> {
     const summary = docOrThrow(this.#index, id)
     const stored = await read<Envelope>(this.#db, 'docs', id)
     if (!stored) {
       throw new Error(`The content of document "${summary.title || UNTITLED}" cannot be found.`)
     }
-    const doc = await openJson<Doc>(this.#key, stored, docContext(id))
+    const doc = await openJson<Doc>(this.#liveKey(), stored, docContext(id))
     // The index is authoritative for metadata: it is what
     // moves and renames update.
     return { ...doc, ...summary }
   }
 
-  async saveDoc(
+  saveDoc(
     id: DocId,
     patch: { title?: string; icon?: string | null; content?: JsonValue },
     /**
@@ -280,7 +295,15 @@ export class Vault {
      */
     options: { snapshot?: SnapshotMode; intervalMs?: number } = {},
   ): Promise<DocSummary> {
-    const current = await this.readDoc(id)
+    return this.#serialised(() => this.#saveDoc(id, patch, options))
+  }
+
+  async #saveDoc(
+    id: DocId,
+    patch: { title?: string; icon?: string | null; content?: JsonValue },
+    options: { snapshot?: SnapshotMode; intervalMs?: number },
+  ): Promise<DocSummary> {
+    const current = await this.#readDoc(id)
     const now = new Date()
     // Only a content change is worth remembering; renaming a page is not the
     // kind of edit anyone needs to undo from a list of timestamps.
@@ -330,31 +353,33 @@ export class Vault {
    * Returns `false` when nothing has changed since the newest snapshot, so
    * pressing twice does not spend two of the twenty slots on the same text.
    */
-  async snapshot(id: DocId): Promise<boolean> {
-    const doc = await this.readDoc(id)
-    const now = new Date()
-    const history = snapshotNow(doc.history, doc.content, now)
-    if (!history) return false
+  snapshot(id: DocId): Promise<boolean> {
+    return this.#serialised(async () => {
+      const doc = await this.#readDoc(id)
+      const now = new Date()
+      const history = snapshotNow(doc.history, doc.content, now)
+      if (!history) return false
 
-    /*
-     * The summary is rewritten too, and it has to be.
-     *
-     * Keeping a version really does change the stored document, so `updatedAt`
-     * moves with it — and that is also the signal the interface watches. A
-     * commit that wrote the document but left the index untouched would put a
-     * snapshot on disk that nothing on screen could see until the next reload,
-     * which is precisely the defect this feature was added to answer.
-     *
-     * The facets are not recomputed: the content is unchanged, so what the
-     * page says and what it links to are unchanged.
-     */
-    const updated: Doc = { ...doc, history, updatedAt: now.toISOString() }
-    const { content: _content, history: _history, ...summary } = updated
+      /*
+       * The summary is rewritten too, and it has to be.
+       *
+       * Keeping a version really does change the stored document, so `updatedAt`
+       * moves with it — and that is also the signal the interface watches. A
+       * commit that wrote the document but left the index untouched would put a
+       * snapshot on disk that nothing on screen could see until the next reload,
+       * which is precisely the defect this feature was added to answer.
+       *
+       * The facets are not recomputed: the content is unchanged, so what the
+       * page says and what it links to are unchanged.
+       */
+      const updated: Doc = { ...doc, history, updatedAt: now.toISOString() }
+      const { content: _content, history: _history, ...summary } = updated
 
-    await this.#commit(upsert(this.#index, summary), [
-      { op: 'put', store: 'docs', key: id, value: updated },
-    ])
-    return true
+      await this.#commit(upsert(this.#index, summary), [
+        { op: 'put', store: 'docs', key: id, value: updated },
+      ])
+      return true
+    })
   }
 
   /**
@@ -374,22 +399,24 @@ export class Vault {
    * a list the interface has not caught up with, rather than an error worth
    * putting on screen.
    */
-  async deleteSnapshot(id: DocId, at: string): Promise<boolean> {
-    const doc = await this.readDoc(id)
-    const history = [...(doc.history ?? [])]
-    const position = history.findIndex((candidate) => candidate.at === at)
-    if (position === -1) return false
-    history.splice(position, 1)
+  deleteSnapshot(id: DocId, at: string): Promise<boolean> {
+    return this.#serialised(async () => {
+      const doc = await this.#readDoc(id)
+      const history = [...(doc.history ?? [])]
+      const position = history.findIndex((candidate) => candidate.at === at)
+      if (position === -1) return false
+      history.splice(position, 1)
 
-    // Same reasoning as `snapshot`: the stored document changed, so the summary
-    // moves with it and the interface has a signal to redraw from.
-    const updated: Doc = { ...doc, history, updatedAt: new Date().toISOString() }
-    const { content: _content, history: _history, ...summary } = updated
+      // Same reasoning as `snapshot`: the stored document changed, so the summary
+      // moves with it and the interface has a signal to redraw from.
+      const updated: Doc = { ...doc, history, updatedAt: new Date().toISOString() }
+      const { content: _content, history: _history, ...summary } = updated
 
-    await this.#commit(upsert(this.#index, summary), [
-      { op: 'put', store: 'docs', key: id, value: updated },
-    ])
-    return true
+      await this.#commit(upsert(this.#index, summary), [
+        { op: 'put', store: 'docs', key: id, value: updated },
+      ])
+      return true
+    })
   }
 
   /**
@@ -398,21 +425,30 @@ export class Vault {
    * Restoring is an ordinary edit, so the state being replaced is itself
    * snapshotted: changing your mind about changing your mind must also work.
    */
-  async restore(id: DocId, at: string): Promise<void> {
-    const doc = await this.readDoc(id)
-    const snapshot = doc.history?.find((candidate) => candidate.at === at)
-    if (!snapshot) throw new Error('That version is no longer available.')
-    await this.saveDoc(id, { content: snapshot.content }, { snapshot: 'always' })
+  restore(id: DocId, at: string): Promise<void> {
+    return this.#serialised(async () => {
+      const doc = await this.#readDoc(id)
+      const snapshot = doc.history?.find((candidate) => candidate.at === at)
+      if (!snapshot) throw new Error('That version is no longer available.')
+      await this.#saveDoc(id, { content: snapshot.content }, { snapshot: 'always' })
+    })
   }
 
   /** Remembers where a page was dragged to on the canvas. */
-  async placeOnCanvas(id: DocId, point: { x: number; y: number }): Promise<void> {
-    docOrThrow(this.#index, id)
-    await this.#commit({ ...this.#index, positions: { ...this.#index.positions, [id]: point } }, [])
+  placeOnCanvas(id: DocId, point: { x: number; y: number }): Promise<void> {
+    return this.#serialised(async () => {
+      docOrThrow(this.#index, id)
+      await this.#commit(
+        { ...this.#index, positions: { ...this.#index.positions, [id]: point } },
+        [],
+      )
+    })
   }
 
-  async moveDoc(id: DocId, parentId: DocId | null, position?: number): Promise<void> {
-    await this.#commit(moveDoc(this.#index, id, parentId, position), [])
+  moveDoc(id: DocId, parentId: DocId | null, position?: number): Promise<void> {
+    return this.#serialised(async () => {
+      await this.#commit(moveDoc(this.#index, id, parentId, position), [])
+    })
   }
 
   /**
@@ -420,15 +456,17 @@ export class Vault {
    * pages would stay in the database referencing a parent that no longer
    * exists, invisible and never recoverable.
    */
-  async deleteDoc(id: DocId): Promise<DocId[]> {
-    docOrThrow(this.#index, id)
-    const removed = [id, ...descendantIdsOf(this.#index, id)]
+  deleteDoc(id: DocId): Promise<DocId[]> {
+    return this.#serialised(async () => {
+      docOrThrow(this.#index, id)
+      const removed = [id, ...descendantIdsOf(this.#index, id)]
 
-    await this.#commit(
-      withoutFacets(removeAll(this.#index, removed), removed),
-      removed.map((docId) => ({ op: 'delete', store: 'docs', key: docId }) as const),
-    )
-    return removed
+      await this.#commit(
+        withoutFacets(removeAll(this.#index, removed), removed),
+        removed.map((docId) => ({ op: 'delete', store: 'docs', key: docId }) as const),
+      )
+      return removed
+    })
   }
 
   /**
@@ -439,29 +477,35 @@ export class Vault {
    * the export and in the backup, which is the correct trade for a notebook
    * that promises nothing leaves the machine.
    */
-  async putBlob(file: { name: string; type: string; bytes: Uint8Array }): Promise<string> {
-    const id = newId()
-    const record: StoredBlob = {
-      id,
-      name: file.name,
-      type: file.type,
-      bytes: [...file.bytes],
-    }
-    await writeBatch(this.#db, [
-      {
-        op: 'put',
-        store: 'blobs',
-        key: id,
-        value: await sealJson(this.#key, record as unknown as JsonValue, blobContext(id)),
-      },
-    ])
-    return id
+  putBlob(file: { name: string; type: string; bytes: Uint8Array }): Promise<string> {
+    return this.#serialised(async () => {
+      const id = newId()
+      const record: StoredBlob = {
+        id,
+        name: file.name,
+        type: file.type,
+        bytes: [...file.bytes],
+      }
+      await writeBatch(this.#db, [
+        {
+          op: 'put',
+          store: 'blobs',
+          key: id,
+          value: await sealJson(this.#liveKey(), record as unknown as JsonValue, blobContext(id)),
+        },
+      ])
+      return id
+    })
   }
 
-  async readBlob(id: string): Promise<StoredBlob | undefined> {
+  readBlob(id: string): Promise<StoredBlob | undefined> {
+    return this.#serialised(() => this.#readBlob(id))
+  }
+
+  async #readBlob(id: string): Promise<StoredBlob | undefined> {
     const stored = await read<Envelope>(this.#db, 'blobs', id)
     if (!stored) return undefined
-    return openJson<StoredBlob>(this.#key, stored, blobContext(id))
+    return openJson<StoredBlob>(this.#liveKey(), stored, blobContext(id))
   }
 
   /**
@@ -476,26 +520,28 @@ export class Vault {
    * Files are looked up from the content rather than from the whole store, so a
    * share carries the pictures on that page and no others.
    */
-  async buildShare(id: DocId): Promise<{
+  buildShare(id: DocId): Promise<{
     title: string
     content: JsonValue
     files: SharedFile[]
   }> {
-    const doc = await this.readDoc(id)
-    const files: SharedFile[] = []
+    return this.#serialised(async () => {
+      const doc = await this.#readDoc(id)
+      const files: SharedFile[] = []
 
-    for (const blobId of referencedBlobIds(doc.content)) {
-      const blob = await this.readBlob(blobId)
-      if (!blob) continue
-      files.push({
-        id: blob.id,
-        name: blob.name,
-        type: blob.type,
-        base64: toBase64(Uint8Array.from(blob.bytes)),
-      })
-    }
+      for (const blobId of referencedBlobIds(doc.content)) {
+        const blob = await this.#readBlob(blobId)
+        if (!blob) continue
+        files.push({
+          id: blob.id,
+          name: blob.name,
+          type: blob.type,
+          base64: toBase64(Uint8Array.from(blob.bytes)),
+        })
+      }
 
-    return { title: doc.title, content: doc.content, files }
+      return { title: doc.title, content: doc.content, files }
+    })
   }
 
   /**
@@ -507,100 +553,106 @@ export class Vault {
    * refers to them by those names, and they are drawn from the same space of
    * random identifiers as everything else.
    */
-  async adoptShare(page: {
+  adoptShare(page: {
     title: string
     content: JsonValue
     files: readonly SharedFile[]
   }): Promise<DocSummary> {
-    const now = new Date().toISOString()
-    const summary: DocSummary = {
-      id: newId(),
-      parentId: null,
-      title: page.title,
-      icon: null,
-      createdAt: now,
-      updatedAt: now,
-      order: nextOrder(this.#index, null),
-    }
-
-    const writes: BatchEntry[] = [
-      { op: 'put', store: 'docs', key: summary.id, value: { ...summary, content: page.content } },
-    ]
-    for (const file of page.files) {
-      const record: StoredBlob = {
-        id: file.id,
-        name: file.name,
-        type: file.type,
-        bytes: [...fromBase64(file.base64)],
+    return this.#serialised(async () => {
+      const now = new Date().toISOString()
+      const summary: DocSummary = {
+        id: newId(),
+        parentId: null,
+        title: page.title,
+        icon: null,
+        createdAt: now,
+        updatedAt: now,
+        order: nextOrder(this.#index, null),
       }
-      writes.push({ op: 'put', store: 'blobs', key: file.id, value: record })
-    }
 
-    await this.#commit(
-      withFacets(upsert(this.#index, summary), summary.id, buildFacets(page.title, page.content)),
-      writes,
-    )
-    return summary
+      const writes: BatchEntry[] = [
+        { op: 'put', store: 'docs', key: summary.id, value: { ...summary, content: page.content } },
+      ]
+      for (const file of page.files) {
+        const record: StoredBlob = {
+          id: file.id,
+          name: file.name,
+          type: file.type,
+          bytes: [...fromBase64(file.base64)],
+        }
+        writes.push({ op: 'put', store: 'blobs', key: file.id, value: record })
+      }
+
+      await this.#commit(
+        withFacets(upsert(this.#index, summary), summary.id, buildFacets(page.title, page.content)),
+        writes,
+      )
+      return summary
+    })
   }
 
-  async exportAll(): Promise<VaultExport> {
-    const docs = await Promise.all(Object.keys(this.#index.docs).map((id) => this.readDoc(id)))
-    // Files are exported too. An export that silently dropped the images would
-    // look complete and restore a notebook full of holes.
-    const ids = await listKeys(this.#db, 'blobs')
-    const blobs = (await Promise.all(ids.map((id) => this.readBlob(id)))).filter(
-      (blob): blob is StoredBlob => blob !== undefined,
-    )
+  exportAll(): Promise<VaultExport> {
+    return this.#serialised(async () => {
+      const docs = await Promise.all(Object.keys(this.#index.docs).map((id) => this.#readDoc(id)))
+      // Files are exported too. An export that silently dropped the images would
+      // look complete and restore a notebook full of holes.
+      const ids = await listKeys(this.#db, 'blobs')
+      const blobs = (await Promise.all(ids.map((id) => this.#readBlob(id)))).filter(
+        (blob): blob is StoredBlob => blob !== undefined,
+      )
 
-    return {
-      format: 'nook-export',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      docs,
-      blobs,
-    }
+      return {
+        format: 'nook-export',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        docs,
+        blobs,
+      }
+    })
   }
 
-  async importAll(data: VaultExport, mode: ImportMode): Promise<number> {
-    if (data?.format !== 'nook-export' || data.version !== 1) {
-      throw new Error('This file is not a Nook export this version can read.')
-    }
-
-    let index = mode === 'replace' ? EMPTY_INDEX : this.#index
-    const writes: BatchEntry[] = []
-
-    if (mode === 'replace') {
-      for (const id of Object.keys(this.#index.docs)) {
-        writes.push({ op: 'delete', store: 'docs', key: id })
+  importAll(data: VaultExport, mode: ImportMode): Promise<number> {
+    return this.#serialised(async () => {
+      if (data?.format !== 'nook-export' || data.version !== 1) {
+        throw new Error('This file is not a Nook export this version can read.')
       }
-    }
 
-    // A remapping pass first: an imported document may carry
-    // the identifier of an existing document, and its parent must then point
-    // at the new identifier, not at the old namesake.
-    const remap = new Map<DocId, DocId>()
-    for (const doc of data.docs) {
-      remap.set(doc.id, mode === 'merge' && index.docs[doc.id] ? newId() : doc.id)
-    }
+      let index = mode === 'replace' ? EMPTY_INDEX : this.#index
+      const writes: BatchEntry[] = []
 
-    for (const doc of data.docs) {
-      const id = remap.get(doc.id) as DocId
-      const parentId = doc.parentId === null ? null : (remap.get(doc.parentId) ?? null)
-      const { content, ...rest } = doc
-      const summary: DocSummary = { ...rest, id, parentId }
-      index = withFacets(upsert(index, summary), id, buildFacets(summary.title, content))
-      writes.push({ op: 'put', store: 'docs', key: id, value: { ...summary, content } })
-    }
+      if (mode === 'replace') {
+        for (const id of Object.keys(this.#index.docs)) {
+          writes.push({ op: 'delete', store: 'docs', key: id })
+        }
+      }
 
-    for (const blob of data.blobs ?? []) {
-      // Passed unsealed: `#commit` encrypts every entry it is given, binding
-      // each to its own store. Sealing here as well produced an envelope
-      // wrapped twice, the outer one bound to the wrong place.
-      writes.push({ op: 'put', store: 'blobs', key: blob.id, value: blob })
-    }
+      // A remapping pass first: an imported document may carry
+      // the identifier of an existing document, and its parent must then point
+      // at the new identifier, not at the old namesake.
+      const remap = new Map<DocId, DocId>()
+      for (const doc of data.docs) {
+        remap.set(doc.id, mode === 'merge' && index.docs[doc.id] ? newId() : doc.id)
+      }
 
-    await this.#commit(index, writes)
-    return data.docs.length
+      for (const doc of data.docs) {
+        const id = remap.get(doc.id) as DocId
+        const parentId = doc.parentId === null ? null : (remap.get(doc.parentId) ?? null)
+        const { content, ...rest } = doc
+        const summary: DocSummary = { ...rest, id, parentId }
+        index = withFacets(upsert(index, summary), id, buildFacets(summary.title, content))
+        writes.push({ op: 'put', store: 'docs', key: id, value: { ...summary, content } })
+      }
+
+      for (const blob of data.blobs ?? []) {
+        // Passed unsealed: `#commit` encrypts every entry it is given, binding
+        // each to its own store. Sealing here as well produced an envelope
+        // wrapped twice, the outer one bound to the wrong place.
+        writes.push({ op: 'put', store: 'blobs', key: blob.id, value: blob })
+      }
+
+      await this.#commit(index, writes)
+      return data.docs.length
+    })
   }
 
   /**
@@ -612,22 +664,33 @@ export class Vault {
    * which is the point.
    */
   async enablePassphrase(passphrase: string): Promise<void> {
-    if (this.#meta.protection.kind === 'passphrase') {
-      throw new Error('This vault is already protected by a passphrase.')
+    const alreadyProtected = () => {
+      if (this.#meta.protection.kind === 'passphrase') {
+        throw new Error('This vault is already protected by a passphrase.')
+      }
     }
+    alreadyProtected()
 
+    // The key derivation is deliberately slow, and it touches nothing stored:
+    // it runs before joining the queue, so edits are not held up behind it.
     const nextKey = generateMasterKey()
     const protection = await passphraseProtection(passphrase, nextKey, defaultKdfParams())
-    await this.#rotate(nextKey, protection)
+    await this.#serialised(async () => {
+      // Checked again in turn: another change may have landed meanwhile.
+      alreadyProtected()
+      await this.#rotate(nextKey, protection)
+    })
   }
 
   /** Goes back to device protection, rotating the key just the same. */
-  async disablePassphrase(): Promise<void> {
-    if (this.#meta.protection.kind !== 'passphrase') {
-      throw new Error('This vault is not protected by a passphrase.')
-    }
-    const deviceKey = generateMasterKey()
-    await this.#rotate(deviceKey, { kind: 'device' }, deviceKey)
+  disablePassphrase(): Promise<void> {
+    return this.#serialised(async () => {
+      if (this.#meta.protection.kind !== 'passphrase') {
+        throw new Error('This vault is not protected by a passphrase.')
+      }
+      const deviceKey = generateMasterKey()
+      await this.#rotate(deviceKey, { kind: 'device' }, deviceKey)
+    })
   }
 
   /**
@@ -639,11 +702,14 @@ export class Vault {
    * nobody can ever open again. All the sealing is finished before that
    * transaction opens: awaiting anything else inside it would let IndexedDB
    * commit it half-written.
+   *
+   * Runs only inside `#serialised`: no other operation can read the old key
+   * while the records move to the new one, or still hold it once it is zeroed.
    */
   async #rotate(nextKey: MasterKey, protection: Protection, deviceKey?: MasterKey): Promise<void> {
     const entries: BatchEntry[] = []
     for (const id of Object.keys(this.#index.docs)) {
-      const doc = await this.readDoc(id)
+      const doc = await this.#readDoc(id)
       entries.push({
         op: 'put',
         store: 'docs',
@@ -655,7 +721,7 @@ export class Vault {
     // else. Leaving them behind would produce a vault whose notes open and
     // whose pictures do not.
     for (const id of await listKeys(this.#db, 'blobs')) {
-      const blob = await this.readBlob(id)
+      const blob = await this.#readBlob(id)
       if (!blob) continue
       entries.push({
         op: 'put',
@@ -680,18 +746,26 @@ export class Vault {
     // rather than left for the garbage collector.
     const retired = this.#key
     this.#key = nextKey
+    this.#retired.add(retired)
     retired.fill(0)
     this.#meta = meta
     this.#emit()
   }
 
-  /** Destroys everything, then returns an inventory of what actually remains. */
-  async wipe(): Promise<StorageSurvey> {
-    this.#db.close()
-    const remaining = await wipeEverything()
-    this.#index = EMPTY_INDEX
-    this.#emit()
-    return remaining
+  /**
+   * Destroys everything, then returns an inventory of what actually remains.
+   *
+   * Waits its turn, so a write already under way finishes rather than failing
+   * against a closed database.
+   */
+  wipe(): Promise<StorageSurvey> {
+    return this.#serialised(async () => {
+      this.#db.close()
+      const remaining = await wipeEverything()
+      this.#index = EMPTY_INDEX
+      this.#emit()
+      return remaining
+    })
   }
 
   survey(): Promise<StorageSurvey> {
@@ -701,6 +775,40 @@ export class Vault {
   close(): void {
     this.#db.close()
     this.#listeners.clear()
+  }
+
+  /**
+   * Runs `run` once every operation queued before it has settled.
+   *
+   * Everything that uses the master key goes through here — reads, writes, and
+   * the rotation that replaces the key. Without it, a save started during a
+   * passphrase change could seal its record with the old key after the vault
+   * record stopped describing it, or with a key whose bytes had already been
+   * zeroed: notes nobody could open again. In turn, a write waits for a
+   * rotation in flight and then uses the new key, and a rotation waits for the
+   * writes in flight. It also keeps read-modify-write operations such as
+   * `saveDoc` from overwriting each other's index.
+   *
+   * Operations inside call the private, unqueued variants (`#readDoc`,
+   * `#saveDoc`, …): queueing again from inside would wait on itself forever.
+   */
+  #serialised<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.#queue.then(run)
+    // The next operation waits for this one to settle, not to succeed: one
+    // failed write must not block every write after it.
+    this.#queue = result.then(
+      () => undefined,
+      () => undefined,
+    )
+    return result
+  }
+
+  /** The current master key, refusing to hand out one that has been zeroed. */
+  #liveKey(): MasterKey {
+    if (this.#retired.has(this.#key)) {
+      throw new Error('The vault key was retired; refusing to use it.')
+    }
+    return this.#key
   }
 
   /**
@@ -717,7 +825,7 @@ export class Vault {
           : {
               ...write,
               value: await sealJson(
-                this.#key,
+                this.#liveKey(),
                 write.value as JsonValue,
                 // Each record is bound to its own store. Using one context for
                 // everything would let a file be read as a document, which is
@@ -731,7 +839,7 @@ export class Vault {
       op: 'put',
       store: 'index',
       key: INDEX_KEY,
-      value: await sealJson(this.#key, index as unknown as JsonValue, indexContext()),
+      value: await sealJson(this.#liveKey(), index as unknown as JsonValue, indexContext()),
     })
 
     await writeBatch(this.#db, entries)
@@ -751,7 +859,7 @@ export class Vault {
     let index = this.#index
     for (const id of Object.keys(index.docs)) {
       try {
-        const doc = await this.readDoc(id)
+        const doc = await this.#readDoc(id)
         index = withFacets(index, id, buildFacets(doc.title, doc.content))
       } catch {
         // A document whose content is missing keeps empty facets rather than
