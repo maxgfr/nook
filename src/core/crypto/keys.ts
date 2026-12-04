@@ -1,28 +1,30 @@
 /**
  * Lifecycle of the master key.
  *
- * All user data is encrypted with a single AES-GCM-256 master key. This module
- * decides how that key is protected at rest, and nothing else.
+ * All user data is encrypted with a single 256-bit master key, a random pqbox
+ * key (`generateKey`) used with XChaCha20-Poly1305. This module decides how
+ * that key is kept at rest, and nothing else.
  *
  * Two modes, and the difference between them is the whole security story:
  *
- * - **device** — the key is a `CryptoKey` the browser holds and JavaScript can
- *   never read. It protects a raw copy of the profile or the disk. It does not
- *   protect against someone opening *your* browser with *your* session: they
- *   get the same key you do.
+ * - **device** — the key is stored in this browser's IndexedDB, next to the
+ *   notes it encrypts. Whoever can read this browser's storage — a copy of the
+ *   profile or the disk, another program running as you, or someone using
+ *   *your* browser session — can read the key too. The notes are ciphertext on
+ *   disk, but in this mode that is not what protects them.
  *
- * - **passphrase** — the key exists on disk only wrapped by a key derived from
- *   a secret nobody but you has. Nothing is readable without it, including by
- *   you if you forget it. There is no recovery, because there is no server to
- *   recover from.
+ * - **passphrase** — the key exists on disk only encrypted under a key derived
+ *   from a secret nobody but you has (Argon2id). Nothing is readable without
+ *   it, including by you if you forget it. There is no recovery, because there
+ *   is no server to recover from.
  *
- * Switching between modes **rotates the key and re-encrypts everything**. That
- * is not a workaround for a non-extractable key: it is the behaviour we want.
+ * Switching between modes **rotates the key and re-encrypts everything**.
  * Changing how a vault is protected should retire the old key, so a copy taken
  * before the change cannot be opened with what you know after it.
  */
 
-import { open, randomBytes, seal, type Bytes, type Envelope } from './envelope'
+import { generateKey } from 'pqbox'
+import { open, seal, type Bytes, type Envelope } from './envelope'
 import { checkPassphrase, deriveWrappingKey, PassphraseError, type KdfParams } from './kdf'
 import { read, write, writeBatch, type StoreName } from '../storage/idb'
 
@@ -31,7 +33,7 @@ const META_STORE: StoreName = 'meta'
 /** Record describing the vault's protection. Readable without the secret. */
 const META_KEY = 'vault'
 
-/** The non-extractable `CryptoKey` itself, in "device" mode. */
+/** The raw master key itself, in "device" mode. */
 const DEVICE_KEY = 'deviceKey'
 
 /** Where the wrapped master key is bound, in "passphrase" mode. */
@@ -41,8 +43,17 @@ export type Protection =
   | { readonly kind: 'device' }
   | { readonly kind: 'passphrase'; readonly kdf: KdfParams; readonly wrapped: Envelope }
 
+/** A 32-byte pqbox key. */
+export type MasterKey = Bytes
+
+/**
+ * Version of the vault record. Schema 1 kept a WebCrypto key and is no longer
+ * read: any other schema is refused rather than guessed at.
+ */
+export const VAULT_SCHEMA = 2
+
 export type VaultMeta = {
-  readonly schema: 1
+  readonly schema: typeof VAULT_SCHEMA
   readonly protection: Protection
   readonly createdAt: string
 }
@@ -51,17 +62,12 @@ export class VaultError extends Error {
   override readonly name = 'VaultError'
 }
 
-export function generateMasterKey(): Promise<CryptoKey> {
-  return crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+export function generateMasterKey(): MasterKey {
+  return generateKey()
 }
 
-/** Raw key material, for the one mode that has to wrap it. */
-export function generateMasterMaterial(): Bytes {
-  return randomBytes(32)
-}
-
-export function importMasterKey(raw: Bytes): Promise<CryptoKey> {
-  return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
+function isMasterKey(value: unknown): value is MasterKey {
+  return value instanceof Uint8Array && value.length === 32
 }
 
 export function readVaultMeta(db: IDBDatabase): Promise<VaultMeta | undefined> {
@@ -69,9 +75,9 @@ export function readVaultMeta(db: IDBDatabase): Promise<VaultMeta | undefined> {
 }
 
 function checkSchema(meta: VaultMeta): void {
-  if (meta.schema !== 1) {
+  if (meta.schema !== VAULT_SCHEMA) {
     throw new VaultError(
-      `This vault was created by a newer version of Nook (schema ${meta.schema}).`,
+      `This vault was written by a different version of Nook (schema ${String(meta.schema)}), and this one cannot read it.`,
     )
   }
 }
@@ -83,14 +89,14 @@ function checkSchema(meta: VaultMeta): void {
  * existing note permanently unreadable, and that is precisely the kind of
  * accident an unintended call could cause.
  */
-export async function createVault(db: IDBDatabase, now: Date = new Date()): Promise<CryptoKey> {
+export async function createVault(db: IDBDatabase, now: Date = new Date()): Promise<MasterKey> {
   if (await readVaultMeta(db)) {
     throw new VaultError('A vault already exists on this device.')
   }
 
-  const key = await generateMasterKey()
+  const key = generateMasterKey()
   const meta: VaultMeta = {
-    schema: 1,
+    schema: VAULT_SCHEMA,
     protection: { kind: 'device' },
     createdAt: now.toISOString(),
   }
@@ -110,7 +116,7 @@ export async function createVault(db: IDBDatabase, now: Date = new Date()): Prom
  * Refuses a passphrase-protected vault rather than pretending: the caller must
  * ask for the secret and go through `unlockVault`.
  */
-export async function openVault(db: IDBDatabase): Promise<CryptoKey | undefined> {
+export async function openVault(db: IDBDatabase): Promise<MasterKey | undefined> {
   const meta = await readVaultMeta(db)
   if (!meta) return undefined
   checkSchema(meta)
@@ -119,8 +125,8 @@ export async function openVault(db: IDBDatabase): Promise<CryptoKey | undefined>
     throw new VaultError('This vault is protected by a passphrase.')
   }
 
-  const key = await read<CryptoKey>(db, META_STORE, DEVICE_KEY)
-  if (!key) {
+  const key = await read<unknown>(db, META_STORE, DEVICE_KEY)
+  if (!isMasterKey(key)) {
     throw new VaultError(
       'The vault is declared but its key is missing. The notes on this device are unrecoverable; restore an export.',
     )
@@ -129,7 +135,7 @@ export async function openVault(db: IDBDatabase): Promise<CryptoKey | undefined>
 }
 
 /** Opens a passphrase-protected vault. */
-export async function unlockVault(db: IDBDatabase, passphrase: string): Promise<CryptoKey> {
+export async function unlockVault(db: IDBDatabase, passphrase: string): Promise<MasterKey> {
   const meta = await readVaultMeta(db)
   if (!meta) throw new VaultError('There is no vault on this device.')
   checkSchema(meta)
@@ -138,21 +144,20 @@ export async function unlockVault(db: IDBDatabase, passphrase: string): Promise<
   }
 
   const wrappingKey = await deriveWrappingKey(passphrase, meta.protection.kdf)
-  let raw: Bytes
+  let key: Bytes
   try {
-    raw = await open(wrappingKey, meta.protection.wrapped, MASTER_CONTEXT)
+    key = await open(wrappingKey, meta.protection.wrapped, MASTER_CONTEXT)
   } catch {
-    // A wrong passphrase and a corrupted record are indistinguishable to
-    // AES-GCM. Since the overwhelmingly likely cause is a typo, the message
-    // says the useful thing rather than the exhaustive one.
+    // A wrong passphrase and a corrupted record are indistinguishable to the
+    // AEAD. Since the overwhelmingly likely cause is a typo, the message says
+    // the useful thing rather than the exhaustive one.
     throw new PassphraseError('Wrong passphrase.')
+  } finally {
+    wrappingKey.fill(0)
   }
 
-  try {
-    return await importMasterKey(raw)
-  } finally {
-    raw.fill(0)
-  }
+  if (!isMasterKey(key)) throw new VaultError('The vault record is damaged.')
+  return key
 }
 
 /**
@@ -166,7 +171,7 @@ export async function unlockVault(db: IDBDatabase, passphrase: string): Promise<
 export async function replaceProtection(
   db: IDBDatabase,
   meta: VaultMeta,
-  options: { readonly deviceKey?: CryptoKey } = {},
+  options: { readonly deviceKey?: MasterKey } = {},
 ): Promise<void> {
   await writeBatch(db, [
     options.deviceKey
@@ -176,17 +181,21 @@ export async function replaceProtection(
   ])
 }
 
-/** Builds the protection record for a passphrase, wrapping the given material. */
+/** Builds the protection record for a passphrase, wrapping the given key. */
 export async function passphraseProtection(
   passphrase: string,
-  masterMaterial: Bytes,
+  masterKey: MasterKey,
   kdf: KdfParams,
 ): Promise<Protection> {
   checkPassphrase(passphrase)
   const wrappingKey = await deriveWrappingKey(passphrase, kdf)
-  return {
-    kind: 'passphrase',
-    kdf,
-    wrapped: await seal(wrappingKey, masterMaterial, MASTER_CONTEXT),
+  try {
+    return {
+      kind: 'passphrase',
+      kdf,
+      wrapped: await seal(wrappingKey, masterKey, MASTER_CONTEXT),
+    }
+  } finally {
+    wrappingKey.fill(0)
   }
 }

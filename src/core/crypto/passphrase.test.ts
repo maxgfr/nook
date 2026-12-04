@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Vault } from '../vault'
 import { checkPassphrase, MIN_PASSPHRASE_LENGTH, PassphraseError } from './kdf'
-import { openDatabase, read } from '../storage/idb'
+import { openDatabase, read, write } from '../storage/idb'
 import { isEnvelope } from './envelope'
 
 /**
@@ -61,6 +61,25 @@ describe('protecting a vault', () => {
     vault.close()
 
     await expect(Vault.unlock('not the passphrase', database)).rejects.toThrow(/Wrong passphrase/)
+  }, 20_000)
+
+  it('refuses a wrapped key that was tampered with', async () => {
+    const database = name()
+    const vault = await Vault.open(database)
+    await vault.enablePassphrase(GOOD)
+    vault.close()
+
+    const raw = await openDatabase(database)
+    const meta = await read<{ protection: { wrapped: { ct: Uint8Array } } }>(raw, 'meta', 'vault')
+    const ct = new Uint8Array(meta!.protection.wrapped.ct)
+    ct.set([(ct[ct.length - 1] ?? 0) ^ 0x01], ct.length - 1)
+    await write(raw, 'meta', 'vault', {
+      ...meta,
+      protection: { ...meta!.protection, wrapped: { ...meta!.protection.wrapped, ct } },
+    })
+    raw.close()
+
+    await expect(Vault.unlock(GOOD, database)).rejects.toThrow(/Wrong passphrase/)
   }, 20_000)
 
   it('refuses to open a passphrase vault without asking', async () => {

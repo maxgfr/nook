@@ -9,7 +9,6 @@ import {
   packShare,
   ShareError,
   unpackShare,
-  type ShareKdf,
   type SharedPage,
 } from './share'
 import { DecryptionError } from './crypto/envelope'
@@ -76,20 +75,41 @@ describe('refusing to open', () => {
   it('rejects a payload whose contents were altered', async () => {
     const packed = await packShare(PAGE, PASSPHRASE)
     const flipped = { ...packed, ct: `${packed.ct.slice(0, -4)}AAAA` }
-    // AES-GCM authenticates: a changed byte is a failure, not a silent lie.
+    // The AEAD authenticates: a changed byte is a failure, not a silent lie.
     await expect(unpackShare(flipped, PASSPHRASE)).rejects.toThrow(DecryptionError)
   })
 
-  it('rejects a payload whose derivation parameters were altered', async () => {
+  it('rejects a payload whose salt was altered', async () => {
     const packed = await packShare(PAGE, PASSPHRASE)
-    const weakened = { ...packed, kdf: { ...(packed.kdf as ShareKdf), iterations: 1 } }
-    await expect(unpackShare(weakened, PASSPHRASE)).rejects.toThrow(DecryptionError)
+    const other = await packShare(PAGE, PASSPHRASE)
+    const swapped = { ...packed, kdf: other.kdf }
+    await expect(unpackShare(swapped, PASSPHRASE)).rejects.toThrow(DecryptionError)
+  })
+
+  it('takes the Argon2id costs from the format, never from the payload', async () => {
+    const packed = await packShare(PAGE, PASSPHRASE)
+    // Whoever crafts a link cannot choose the reader's costs: 4 GiB or a
+    // single pass asked for in the payload are ignored, and the page opens
+    // with the costs of share version 2.
+    const greedy = { ...packed, kdf: { ...packed.kdf, memoryKiB: 4 * 1024 * 1024, iterations: 1 } }
+    expect(packed.kdf).toEqual({ algorithm: 'argon2id', salt: expect.any(String) })
+    expect(await unpackShare(greedy as never, PASSPHRASE)).toEqual(PAGE)
+  })
+
+  it('refuses a salt too short to be one', async () => {
+    const packed = await packShare(PAGE, PASSPHRASE)
+    const short = { ...packed, kdf: { algorithm: 'argon2id', salt: toBase64(new Uint8Array(8)) } }
+    await expect(unpackShare(short as never, PASSPHRASE)).rejects.toThrow(PassphraseError)
   })
 
   it.each([
-    ['something that is not a share', { format: 'something-else', version: 1 }],
+    ['something that is not a share', { format: 'something-else', version: 2 }],
     ['a share from a later version', { format: 'nook-share', version: 99 }],
-    ['a share with no contents', { format: 'nook-share', version: 1, kdf: {}, iv: '', ct: '' }],
+    [
+      'a share in the retired AES-GCM format',
+      { format: 'nook-share', version: 1, kdf: null, ct: '' },
+    ],
+    ['a share with no contents', { format: 'nook-share', version: 2, kdf: {}, ct: '' }],
   ])('rejects %s', async (_why, payload) => {
     await expect(unpackShare(payload as never, PASSPHRASE)).rejects.toThrow(ShareError)
   })

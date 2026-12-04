@@ -4,42 +4,40 @@
  * A passphrase is short and guessable; a key must not be. Argon2id is what
  * stands between the two: it makes each guess cost measurable time *and*
  * memory, which is what defeats the GPU farms that make plain hashing useless
- * here.
+ * here. It comes from pqbox (`passwordDeriveKey`), like the rest of Nook's
+ * cryptography.
  *
- * The parameters are stored next to the wrapped key rather than hard-coded at
- * the reading end. A vault created today must still open in five years, after
- * we have raised the cost for new vaults — so the numbers travel with the data.
+ * The costs are not stored with the data: they are constants of the format
+ * version (vault schema 2, share version 2). Reading them from the record
+ * would let whoever wrote it choose them — a crafted share could make the
+ * reader's tab allocate gigabytes, or a tampered vault weaken its own
+ * derivation. Raising them means a new format version.
  *
  * The WebAssembly implementation is bundled, never fetched. A key-derivation
  * routine downloaded at unlock time would be the single most attractive thing
  * on the page to tamper with, and the product forbids network access anyway.
  */
 
-import { argon2id } from 'hash-wasm'
-import { randomBytes, type Bytes } from './envelope'
+import { passwordDeriveKey, passwordGenerateSalt, PqboxError } from 'pqbox'
+import type { Bytes } from './envelope'
 
 export type KdfParams = {
   readonly algorithm: 'argon2id'
-  /** Unique per vault, so two identical passphrases derive different keys. */
+  /** Unique per vault and per share, so two identical passphrases derive different keys. */
   readonly salt: Bytes
-  readonly memoryKiB: number
-  readonly iterations: number
-  readonly parallelism: number
 }
 
 /**
- * OWASP's recommended Argon2id settings: 19 MiB of memory, two passes, no
- * parallelism. On a laptop this takes a few tenths of a second — slow enough
- * to matter at scale, fast enough that unlocking does not feel broken.
+ * Argon2id costs of format version 2: pqbox's defaults, which follow RFC
+ * 9106's recommendation when 2 GiB is too much — 64 MiB of memory, three
+ * passes, one lane. A few tenths of a second on a laptop: slow enough to
+ * matter at scale, fast enough that unlocking does not feel broken.
  */
+export const ARGON2ID_COSTS = Object.freeze({ mCost: 65_536, tCost: 3, pCost: 1 })
+
+/** Fresh parameters: a new random salt. */
 export function defaultKdfParams(): KdfParams {
-  return {
-    algorithm: 'argon2id',
-    salt: randomBytes(16),
-    memoryKiB: 19_456,
-    iterations: 2,
-    parallelism: 1,
-  }
+  return { algorithm: 'argon2id', salt: passwordGenerateSalt() }
 }
 
 export class PassphraseError extends Error {
@@ -47,43 +45,28 @@ export class PassphraseError extends Error {
 }
 
 /**
- * Derives the key that wraps the master key.
+ * Derives the 32-byte key that encrypts the master key, or a share.
  *
- * The result is imported as non-extractable, like every other key here: even
- * the code that just derived it cannot read its bytes back.
+ * The passphrase is normalised (NFC) first, so the same words typed on two
+ * keyboards that compose accents differently give the same key.
  */
-export async function deriveWrappingKey(passphrase: string, params: KdfParams): Promise<CryptoKey> {
+export async function deriveWrappingKey(passphrase: string, params: KdfParams): Promise<Bytes> {
   if (params.algorithm !== 'argon2id') {
     throw new PassphraseError(
       `This vault uses an unknown key-derivation algorithm (${String(params.algorithm)}).`,
     )
   }
 
-  const derived = await argon2id({
-    password: passphrase,
-    salt: params.salt,
-    memorySize: params.memoryKiB,
-    iterations: params.iterations,
-    parallelism: params.parallelism,
-    hashLength: 32,
-    outputType: 'binary',
-  })
-
-  // Copied into a view over a plain `ArrayBuffer`: hash-wasm returns a generic
-  // `Uint8Array`, and WebCrypto refuses anything that might be backed by
-  // shared memory.
-  const raw: Bytes = new Uint8Array(derived)
+  // Argon2id runs synchronously and holds the main thread for a moment. One
+  // turn of the event loop first lets the interface paint "Unlocking…".
+  await new Promise((resolve) => setTimeout(resolve, 0))
 
   try {
-    return await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, [
-      'encrypt',
-      'decrypt',
-    ])
-  } finally {
-    // The derived bytes have no reason to linger in buffers the garbage
-    // collector may keep around. Zeroing is cheap; leaving them is careless.
-    raw.fill(0)
-    derived.fill(0)
+    return passwordDeriveKey(passphrase.normalize('NFC'), params.salt, ARGON2ID_COSTS)
+  } catch (cause) {
+    if (!(cause instanceof PqboxError)) throw cause
+    // The costs are constants, so only a stored salt can be wrong here.
+    throw new PassphraseError('The stored key-derivation salt is invalid.', { cause })
   }
 }
 
