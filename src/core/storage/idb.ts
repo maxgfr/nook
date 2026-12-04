@@ -152,30 +152,57 @@ export type BatchEntry =
  * This is the primitive that guarantees a document and the index referencing
  * it cannot diverge: either both are written, or neither. Every value must
  * already be encrypted — see the note at the top of this file.
+ *
+ * All or nothing, including when queueing a request throws partway through
+ * (a value that cannot be cloned, an invalid key, a malformed entry): the
+ * requests already queued would otherwise commit on their own as soon as the
+ * transaction went idle, so the transaction is aborted before rejecting. The
+ * promise resolves only on `complete`, once the whole batch is on disk.
  */
 export async function writeBatch(db: IDBDatabase, entries: readonly BatchEntry[]): Promise<void> {
   if (entries.length === 0) return
+  const what = `Batched write of ${entries.length} record(s)`
   const stores = [...new Set(entries.map((e) => e.store))]
   const tx = db.transaction(stores, 'readwrite')
-  for (const entry of entries) {
-    const objectStore = tx.objectStore(entry.store)
-    // Explicit rather than "anything that is not a put is a delete":
-    // a malformed entry must make noise, not erase data.
-    switch (entry.op) {
-      case 'put':
-        objectStore.put(entry.value, entry.key)
-        break
-      case 'delete':
-        objectStore.delete(entry.key)
-        break
-      default: {
-        const unknown = entry as BatchEntry
-        tx.abort()
-        throw new StorageError(`Unknown operation "${String(unknown.op)}" on ${unknown.store}.`)
+  const done = settled(tx, what)
+  try {
+    for (const entry of entries) {
+      const objectStore = tx.objectStore(entry.store)
+      // Explicit rather than "anything that is not a put is a delete":
+      // a malformed entry must make noise, not erase data.
+      switch (entry.op) {
+        case 'put':
+          objectStore.put(entry.value, entry.key)
+          break
+        case 'delete':
+          objectStore.delete(entry.key)
+          break
+        default: {
+          const unknown = entry as BatchEntry
+          throw new StorageError(`Unknown operation "${String(unknown.op)}" on ${unknown.store}.`)
+        }
       }
     }
+  } catch (error) {
+    abort(tx)
+    // `done` rejects with the abort; the error worth reporting is the one
+    // that caused it, so that rejection is consumed here.
+    done.catch(() => undefined)
+    throw error instanceof StorageError
+      ? error
+      : new StorageError(`${what} failed.`, { cause: error })
   }
-  return settled(tx, `Batched write of ${entries.length} record(s)`)
+  return done
+}
+
+/** Aborts a transaction that may already have been aborted by the browser. */
+function abort(tx: IDBTransaction): void {
+  try {
+    tx.abort()
+  } catch {
+    // InvalidStateError: the transaction is already finished or aborting,
+    // which is the state we want it in.
+  }
 }
 
 export async function remove(db: IDBDatabase, store: StoreName, key: string): Promise<void> {

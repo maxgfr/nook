@@ -26,7 +26,7 @@
 import { generateKey } from 'pqbox'
 import { open, seal, type Bytes, type Envelope } from './envelope'
 import { checkPassphrase, deriveWrappingKey, PassphraseError, type KdfParams } from './kdf'
-import { read, write, writeBatch, type StoreName } from '../storage/idb'
+import { read, writeBatch, type BatchEntry, type StoreName } from '../storage/idb'
 
 const META_STORE: StoreName = 'meta'
 
@@ -101,12 +101,10 @@ export async function createVault(db: IDBDatabase, now: Date = new Date()): Prom
     createdAt: now.toISOString(),
   }
 
-  // The key first: if writing `meta` fails, we end up with an orphan key and no
-  // vault — a detectable, repairable state. The reverse order would produce a
-  // vault that is declared but has no key, so future data that cannot be
-  // decrypted.
-  await write(db, META_STORE, DEVICE_KEY, key)
-  await write(db, META_STORE, META_KEY, meta)
+  // The key and the record that declares it, in one transaction. Written
+  // apart, a failure between the two could leave a vault declared with no key
+  // — every note written afterwards would be undecryptable.
+  await writeBatch(db, protectionEntries(meta, { deviceKey: key }))
   return key
 }
 
@@ -161,24 +159,27 @@ export async function unlockVault(db: IDBDatabase, passphrase: string): Promise<
 }
 
 /**
- * Replaces the vault's protection, atomically.
+ * The writes that install a protection record.
  *
- * The caller has already re-encrypted the data with the new key; this writes
- * the new protection record and removes whatever the old mode left behind.
- * Doing both in one transaction is what stops a vault from ending up declaring
- * a passphrase while still holding — and trusting — the old device key.
+ * Writes the record and either stores the device key or removes whatever the
+ * old mode left behind. Returned as batch entries rather than written here so
+ * a caller that re-encrypts the vault can put them in the *same* transaction
+ * as the re-encrypted data: written apart, a failure between the two leaves
+ * notes encrypted under a key that no record describes — notes nobody can
+ * ever open again. Keeping both meta writes together is also what stops a
+ * vault from declaring a passphrase while still holding — and trusting — the
+ * old device key.
  */
-export async function replaceProtection(
-  db: IDBDatabase,
+export function protectionEntries(
   meta: VaultMeta,
   options: { readonly deviceKey?: MasterKey } = {},
-): Promise<void> {
-  await writeBatch(db, [
+): BatchEntry[] {
+  return [
     options.deviceKey
       ? { op: 'put', store: META_STORE, key: DEVICE_KEY, value: options.deviceKey }
       : { op: 'delete', store: META_STORE, key: DEVICE_KEY },
     { op: 'put', store: META_STORE, key: META_KEY, value: meta },
-  ])
+  ]
 }
 
 /** Builds the protection record for a passphrase, wrapping the given key. */

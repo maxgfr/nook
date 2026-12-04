@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { openDatabase, read, remove, write } from '../storage/idb'
 import { createVault, openVault, readVaultMeta, VAULT_SCHEMA, VaultError } from './keys'
 import { open, seal } from './envelope'
@@ -39,6 +39,29 @@ describe('coffre', () => {
 
     expect(first).toHaveLength(32)
     expect(first).not.toEqual(second)
+  })
+
+  it('writes its key and its record together, or not at all', async () => {
+    const db = await freshDatabase()
+    const put = IDBObjectStore.prototype.put
+    const failing = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+      this: IDBObjectStore,
+      value: unknown,
+      key?: IDBValidKey,
+    ) {
+      if (key === 'vault') throw new DOMException('Simulated failure.', 'QuotaExceededError')
+      return put.call(this, value, key)
+    })
+
+    try {
+      await expect(createVault(db)).rejects.toThrow()
+    } finally {
+      failing.mockRestore()
+    }
+
+    // No orphan key left behind: the next launch starts from a clean slate.
+    expect(await read(db, 'meta', 'deviceKey')).toBeUndefined()
+    expect(await readVaultMeta(db)).toBeUndefined()
   })
 
   it('refuses to overwrite an existing vault', async () => {
