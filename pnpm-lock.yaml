@@ -21,8 +21,8 @@ importers:
         specifier: ^0.52.1
         version: 0.52.1(@floating-ui/dom@1.8.0)(@types/hast@3.0.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       pqbox:
-        specifier: ^1.2.1
-        version: 1.2.1
+        specifier: ^1.4.0
+        version: 1.4.0
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -2316,8 +2316,8 @@ packages:
     resolution: {integrity: sha512-LJlKCCAUFKOuZxipUdYw1NzIITEsPcgyOG9LkvRJvuKj/bRzbuRY0ARXvL0pWGpsZvn8jku+LMep2eU0seHp8g==}
     engines: {node: ^10 || ^12 || >=14}
 
-  pqbox@1.2.1:
-    resolution: {integrity: sha512-QoFtmDOL+aheeJvzvRQk8GGzrSyb2tYGH7xFvJLn+dBHYLT1z8cwAHsPKs+FHSNfb19TxTCDJl1tVFUAEdheMg==}
+  pqbox@1.4.0:
+    resolution: {integrity: sha512-pZr3T7Oyx2QMObhbaZX41MGnlS9z9/nj4SEIfsp1sWzd97ML6qBjf3tNhpzuPsj9tkkLUvXvYmEPH7z7d1JYVQ==}
     engines: {node: '>=20'}
 
   prettier@3.9.10:
@@ -5181,7 +5181,7 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.2
 
-  pqbox@1.2.1: {}
+  pqbox@1.4.0: {}
 
   prettier@3.9.10: {}
 
