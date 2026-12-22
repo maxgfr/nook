@@ -105,7 +105,8 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
               <p>
                 Your notes are encrypted (XChaCha20-Poly1305, via pqbox) with a key stored in this
                 browser, next to them. Anyone who can read this browser’s storage — a copy of the
-                disk or profile, or someone using this session — can read the key as well.
+                disk or profile, someone using this session, or another site served from this same
+                address — can read the key as well.
               </p>
               <p className="mt-2">
                 A passphrase closes that gap. Everything is re-encrypted under a new key, which is

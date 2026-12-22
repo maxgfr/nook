@@ -191,7 +191,9 @@ because nothing is sent to anyone.
 **By default the key is stored in the browser, next to the notes.** The notes
 are ciphertext on disk, but whoever can read this browser's storage — a copy
 of your disk, your browser profile or a backup, another program running as
-you, or someone using _your_ unlocked session — can read the key too.
+you, someone using _your_ unlocked session, or any other site served from
+`maxgfr.github.io`, which browsers treat as the same origin — can read the key
+too.
 
 **Turning on a passphrase is what protects the notes at rest.** Everything is
 re-encrypted under a new key, which is then stored only encrypted under a key
