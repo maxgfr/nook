@@ -59,8 +59,11 @@ export function App() {
    * position across that change is what lets the notebook someone has just
    * unlocked stay unlocked, instead of asking for the passphrase again on
    * arrival at their own page.
+   *
+   * Kept with the share it came from: another link opened in this window
+   * changes the address and nothing else, and has to be read for itself.
    */
-  const [importing, setImporting] = useState<SharedPage | null>(null)
+  const [importing, setImporting] = useState<{ share: string; page: SharedPage } | null>(null)
 
   /**
    * The text of a `.nookshare` file being read.
@@ -74,15 +77,21 @@ export function App() {
     setSharedFile(null)
   }
 
+  const share = route.kind === 'read' ? route.payload : sharedFile
+  const importedPage = importing !== null && importing.share === share ? importing.page : null
+
   // The share route is answered **before** the vault provider is mounted, and
   // that ordering is the guarantee: opening a link somebody sent must not
   // create an encrypted notebook on the reader's machine. Nothing touches
   // storage until they press the button that says it will.
-  if (route.kind === 'read' && importing === null) {
+  if (route.kind === 'read' && importedPage === null) {
     return (
       <Suspense fallback={<div className="h-full" aria-busy="true" />}>
         <PageBoundary key={route.payload}>
-          <ReaderView payload={route.payload} onImport={setImporting} />
+          <ReaderView
+            payload={route.payload}
+            onImport={(page) => setImporting({ share: route.payload, page })}
+          />
         </PageBoundary>
       </Suspense>
     )
@@ -90,21 +99,29 @@ export function App() {
 
   return (
     <VaultProvider fallback={Boot}>
-      {route.kind === 'read' && importing !== null ? (
+      {route.kind === 'read' && importedPage !== null ? (
         <Suspense fallback={<div className="h-full" aria-busy="true" />}>
-          <ImportSharedPage page={importing} onCancel={() => setImporting(null)} />
+          <ImportSharedPage
+            page={importedPage}
+            onCancel={() => setImporting(null)}
+            onDone={() => setImporting(null)}
+          />
         </Suspense>
       ) : sharedFile !== null ? (
         <Suspense fallback={<div className="h-full" aria-busy="true" />}>
           <PageBoundary onLeave={closeShare}>
-            {importing ? (
+            {importedPage ? (
               <ImportSharedPage
-                page={importing}
+                page={importedPage}
                 onCancel={() => setImporting(null)}
                 onDone={closeShare}
               />
             ) : (
-              <ReaderView payload={sharedFile} onImport={setImporting} onClose={closeShare} />
+              <ReaderView
+                payload={sharedFile}
+                onImport={(page) => setImporting({ share: sharedFile, page })}
+                onClose={closeShare}
+              />
             )}
           </PageBoundary>
         </Suspense>

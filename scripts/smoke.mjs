@@ -1211,6 +1211,8 @@ try {
   await fillDisk(false)
   await sleep(6000)
 
+  // Opened in the window that imported the page above: this link is read for
+  // itself, not answered with an offer to import that page once more.
   await goto(databaseLink)
   await clickButton('Read it')
   // The table is loaded on demand, which takes a slow machine a while.
