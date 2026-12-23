@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Vault } from './vault'
 import { isEnvelope } from './crypto/envelope'
-import { openDatabase, read } from './storage/idb'
+import { openDatabase, read, readAll, STORES, write } from './storage/idb'
 
 let counter = 0
 const freshVault = () => Vault.open(`nook-vault-${++counter}`)
@@ -875,6 +875,50 @@ describe('two windows on one notebook', () => {
     expect((await one.readDoc(b.id)).id).toBe(b.id)
     expect((await two.readDoc(a.id)).id).toBe(a.id)
   })
+})
+
+/** Copies a notebook into a database as 0.3.8 leaves it, and stays connected. */
+async function openedByTheOldRelease(name: string, source: string): Promise<IDBDatabase> {
+  const old = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(name, 1)
+    request.addEventListener('upgradeneeded', () => {
+      for (const store of STORES) request.result.createObjectStore(store)
+    })
+    request.addEventListener('error', () => reject(request.error ?? new Error('Not opened.')))
+    request.addEventListener('success', () => resolve(request.result))
+  })
+  old.addEventListener('versionchange', () => old.close())
+  const from = await openDatabase(source)
+  for (const store of STORES) {
+    for (const { key, value } of await readAll(from, store)) await write(old, store, key, value)
+  }
+  from.close()
+  return old
+}
+
+describe('a window left open on version 0.3.8', () => {
+  const PASSPHRASE = 'a sentence I will remember'
+
+  it('cannot put back an index sealed with a retired key', async () => {
+    const source = `nook-vault-038-source-${++counter}`
+    const before = await Vault.open(source)
+    const { id } = await before.createDoc({ title: SURVIVING_TITLE })
+    await before.saveDoc(id, { content: SURVIVING_CONTENT })
+    const name = `nook-vault-038-${counter}`
+    const old = await openedByTheOldRelease(name, source)
+    const sealed = await read(old, 'index', 'index')
+
+    // The updated window reads what the old release stored, and protects it.
+    const updated = await Vault.open(name)
+    expect((await updated.readDoc(id)).content).toEqual(SURVIVING_CONTENT)
+    await updated.enablePassphrase(PASSPHRASE)
+
+    // What 0.3.8 does when a page is created in the window left open.
+    await write(old, 'index', 'index', sealed).catch(() => undefined)
+
+    const reopened = await Vault.unlock(PASSPHRASE, name)
+    expect((await reopened.readDoc(id)).title).toBe(SURVIVING_TITLE)
+  }, 30_000)
 })
 
 describe('closing a vault', () => {

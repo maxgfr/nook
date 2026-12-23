@@ -23,7 +23,16 @@
 /* oxlint-disable unicorn/prefer-add-event-listener */
 
 export const DB_NAME = 'nook'
-export const DB_VERSION = 1
+
+/**
+ * Raised when the stored shape changes, and also when an older release must no
+ * longer write here: opening a database at a higher version makes the browser
+ * ask every older window to let go of it, and refuses it from then on.
+ */
+export const DB_VERSION = 2
+
+/** How long an older window gets to finish what it is writing and let go. */
+const BLOCKED_WAIT_MS = 10_000
 
 /**
  * - `meta`   : schema version, derivation salt, wrapped master key.
@@ -48,6 +57,16 @@ const MIGRATIONS: readonly ((db: IDBDatabase) => void)[] = [
       if (!db.objectStoreNames.contains(store)) db.createObjectStore(store)
     }
   },
+  /**
+   * Nothing moves: every record stays as it is, byte for byte.
+   *
+   * Up to 0.3.8, a window wrote its own copy of the index without looking at
+   * what the others had written, and without noticing that the key had changed.
+   * Left open next to this release, it could seal the index with a key no
+   * record describes any more, and the notebook would never open again. It does
+   * close its connection when asked to, and this is what asks.
+   */
+  function toVersion2() {},
 ]
 
 export class StorageError extends Error {
@@ -89,25 +108,48 @@ export function openDatabase(name: string = DB_NAME): Promise<IDBDatabase> {
       }
     }
 
-    // Another tab is holding an older version open. Without this message,
+    // Another tab is holding an older version open. It has been asked to let go
+    // and usually does as soon as its last write is done. Without this message,
     // the user sees an application that never starts, with no explanation.
-    req.onblocked = () =>
-      reject(
-        new StorageError(
-          'Another Nook window is using an older version of the database. Close it, then reload.',
-        ),
-      )
+    let blocked: ReturnType<typeof setTimeout> | undefined
+    let gaveUp = false
+    req.onblocked = () => {
+      blocked = setTimeout(() => {
+        gaveUp = true
+        reject(
+          new StorageError(
+            'Another Nook window is using an older version of the database. Close it, then reload.',
+          ),
+        )
+      }, BLOCKED_WAIT_MS)
+    }
 
     req.onsuccess = () => {
+      clearTimeout(blocked)
       const db = req.result
+      // Too late: nobody is waiting for this connection, and left open it would
+      // block the next upgrade.
+      if (gaveUp) {
+        db.close()
+        return
+      }
       // If another tab asks for an upgrade, we release the database rather
       // than block it indefinitely.
       db.onversionchange = () => db.close()
       resolve(db)
     }
 
-    req.onerror = () =>
-      reject(new StorageError('Could not open the local database.', { cause: req.error }))
+    req.onerror = () => {
+      clearTimeout(blocked)
+      reject(
+        new StorageError(
+          req.error?.name === 'VersionError'
+            ? 'A newer version of Nook has opened this notebook. Reload the page to get it.'
+            : 'Could not open the local database.',
+          { cause: req.error },
+        ),
+      )
+    }
   })
 }
 

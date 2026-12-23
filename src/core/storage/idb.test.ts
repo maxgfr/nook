@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   clearStore,
+  DB_VERSION,
   deleteDatabase,
   listKeys,
   openDatabase,
@@ -8,6 +9,7 @@ import {
   readAll,
   remove,
   StorageError,
+  STORES,
   write,
   writeBatch,
   type BatchEntry,
@@ -19,6 +21,24 @@ import {
  */
 let counter = 0
 const freshDatabase = () => openDatabase(`nook-test-${++counter}`)
+
+/** A connection as releases up to 0.3.8 open it: version 1, let go on request. */
+const olderWindow = (name: string, letGoAfter = 0) =>
+  new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(name, 1)
+    request.addEventListener('upgradeneeded', () => {
+      for (const store of STORES) request.result.createObjectStore(store)
+    })
+    request.addEventListener('error', () => reject(request.error ?? new Error('Not opened.')))
+    request.addEventListener('success', () => {
+      const db = request.result
+      db.addEventListener('versionchange', () => {
+        if (letGoAfter === 0) db.close()
+        else setTimeout(() => db.close(), letGoAfter)
+      })
+      resolve(db)
+    })
+  })
 
 describe('base locale', () => {
   it('creates every expected store', async () => {
@@ -174,6 +194,42 @@ describe('base locale', () => {
       const other = await openDatabase(db.name)
       expect(await read(other, 'docs', 'a')).toBe(1)
       other.close()
+    })
+  })
+
+  describe('next to a window running an older release', () => {
+    it('keeps every record, and stops the older window from writing', async () => {
+      const name = `nook-test-older-${++counter}`
+      const older = await olderWindow(name)
+      await write(older, 'index', 'index', 'as it was')
+
+      const db = await openDatabase(name)
+
+      expect(await read(db, 'index', 'index')).toBe('as it was')
+      await expect(write(older, 'index', 'index', 'from before')).rejects.toThrow()
+      expect(await read(db, 'index', 'index')).toBe('as it was')
+    })
+
+    it('waits for the older window to finish rather than giving up at once', async () => {
+      const name = `nook-test-older-${++counter}`
+      const older = await olderWindow(name, 30)
+      await write(older, 'docs', 'a', 1)
+
+      expect(await read(await openDatabase(name), 'docs', 'a')).toBe(1)
+    })
+
+    it('says so when it is the older one', async () => {
+      const name = `nook-test-older-${++counter}`
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.open(name, DB_VERSION + 1)
+        request.addEventListener('error', () => reject(request.error ?? new Error('Not opened.')))
+        request.addEventListener('success', () => {
+          request.result.close()
+          resolve(undefined)
+        })
+      })
+
+      await expect(openDatabase(name)).rejects.toThrow(/newer version of Nook/)
     })
   })
 
