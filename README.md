@@ -63,7 +63,8 @@ a different section, and it says so.
 - **Write.** A block editor with a slash menu, drag handles, headings, lists,
   checkboxes, code and tables. There is no Save button; edits are written after
   a pause in typing, when the tab goes to the background, and when you leave the
-  page. Opening Nook puts you back in the page you last wrote in.
+  page. The same notebook can be open in several windows: what one writes, the
+  others show. Opening Nook puts you back in the page you last wrote in.
 - **Organise.** Pages nest to any depth. Every page keeps up to twenty past
   versions you can walk back through and restore from — filed automatically on
   an interval you choose, or kept the moment you press **Snapshot**. Any one of
@@ -76,7 +77,7 @@ a different section, and it says so.
   a command palette — new page, new database, today's note.
 - **Structure.** Databases with typed columns (text, number, select, date,
   checkbox, URL), shown as a table, a board or a calendar. The three are views
-  of one set of rows, with their own filters and sorts.
+  of one set of rows, each with its own sort.
 - **See the whole thing.** A map places every page on a plane you can pan and
   zoom, draws a line for every link, and remembers where you drag a card.
 - **Print.** The reading column, without the application around it, with link
@@ -170,7 +171,8 @@ its history**, so the recipient does not receive every draft and every deleted
 sentence. Under about 256 KB it goes as a link, in the URL fragment, which is
 never sent to any server; above that Nook offers a file instead and explains
 why, because long links get truncated in transit and fail at the far end with
-nothing to say why.
+nothing to say why. The reader opens that file from the empty screen, or from
+Settings with **Import a file**.
 
 Opening a share link does not create a notebook on the reader's machine. The
 reader screen is rendered before the vault is ever opened; storage is touched

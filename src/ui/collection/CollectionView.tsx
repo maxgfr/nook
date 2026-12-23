@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
 import {
+  addProperty,
   addRow,
   emptyRow,
   groupRows,
+  removeProperty,
   removeRow,
   restoreRow,
   setCell,
@@ -11,6 +13,7 @@ import {
   type Cell,
   type CollectionContent,
   type Property,
+  type PropertyType,
   type Row,
   type View,
 } from '../../core/model/collection'
@@ -38,6 +41,7 @@ export function CollectionView({
 }) {
   const [viewId, setViewId] = useState(collection.views[0]?.id ?? '')
   const view = collection.views.find((candidate) => candidate.id === viewId) ?? collection.views[0]
+  const [adding, setAdding] = useState(false)
   /** The last row deleted, and where it was, for as long as it can come back. */
   const [removed, setRemoved] = useState<{ row: Row; at: number } | null>(null)
 
@@ -76,6 +80,9 @@ export function CollectionView({
 
         <div className="flex items-center gap-1">
           <SortControl collection={collection} view={view} onChange={onChange} />
+          <Button size="sm" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+            New column
+          </Button>
           <Button
             size="sm"
             onClick={() => onChange(addRow(collection, emptyRow(newId, collection.properties)))}
@@ -86,8 +93,17 @@ export function CollectionView({
         </div>
       </div>
 
+      {adding && (
+        <NewColumn
+          onAdd={(property) => {
+            onChange(addProperty(collection, property))
+            setAdding(false)
+          }}
+        />
+      )}
+
       {view.kind === 'table' && (
-        <TableView collection={collection} view={view} onEdit={edit} onRemove={remove} />
+        <TableView collection={collection} view={view} onEdit={edit} onRemove={remove} onChange={onChange} />
       )}
       {view.kind === 'board' && <BoardView collection={collection} view={view} onEdit={edit} />}
       {view.kind === 'calendar' && <CalendarView collection={collection} view={view} />}
@@ -162,11 +178,13 @@ function TableView({
   view,
   onEdit,
   onRemove,
+  onChange,
 }: {
   collection: CollectionContent
   view: View
   onEdit: (rowId: string, propertyId: string, value: Cell) => void
   onRemove: (row: Row) => void
+  onChange: (next: CollectionContent) => void
 }) {
   const rows = visibleRows(collection, view)
 
@@ -179,13 +197,22 @@ function TableView({
       <table className="w-full min-w-max border-separate border-spacing-0 text-sm">
         <thead>
           <tr>
-            {collection.properties.map((property) => (
+            {collection.properties.map((property, at) => (
               <th
                 key={property.id}
                 scope="col"
-                className="border-b border-line px-2 py-1.5 text-left text-xs font-medium text-ink-faint"
+                className="group border-b border-line px-2 py-1.5 text-left text-xs font-medium text-ink-faint"
               >
-                {property.name}
+                <span className="flex items-center justify-between gap-1">
+                  {property.name}
+                  {/* The first column is the row's name everywhere else. */}
+                  {at > 0 && (
+                    <DeleteColumn
+                      name={property.name}
+                      onDelete={() => onChange(removeProperty(collection, property.id))}
+                    />
+                  )}
+                </span>
               </th>
             ))}
             <th className="border-b border-line px-2 py-1.5">
@@ -221,6 +248,102 @@ function TableView({
         </tbody>
       </table>
     </div>
+  )
+}
+
+const COLUMN_TYPES: readonly { value: PropertyType; label: string }[] = [
+  { value: 'text', label: 'Text' },
+  { value: 'number', label: 'Number' },
+  { value: 'select', label: 'Choice' },
+  { value: 'date', label: 'Date' },
+  { value: 'checkbox', label: 'Checkbox' },
+  { value: 'url', label: 'Link' },
+]
+
+const FIELD =
+  'h-8 rounded-sm border border-line bg-surface px-2 text-sm text-ink outline-none placeholder:text-ink-faint'
+
+function NewColumn({ onAdd }: { onAdd: (property: Property) => void }) {
+  const [name, setName] = useState('')
+  const [type, setType] = useState<PropertyType>('text')
+  const [choices, setChoices] = useState('')
+
+  const options = [
+    ...new Set(
+      choices
+        .split(',')
+        .map((choice) => choice.trim())
+        .filter(Boolean),
+    ),
+  ]
+  const ready = name.trim() !== '' && (type !== 'select' || options.length > 0)
+
+  return (
+    <form
+      className="mt-2 flex flex-wrap items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!ready) return
+        onAdd({ id: newId(), name: name.trim(), type, options: type === 'select' ? options : [] })
+      }}
+    >
+      <input
+        autoFocus
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        aria-label="Name of the new column"
+        placeholder="Name"
+        className={`${FIELD} w-40`}
+      />
+      <select
+        value={type}
+        onChange={(event) => setType(event.target.value as PropertyType)}
+        aria-label="Type of the new column"
+        className={FIELD}
+      >
+        {COLUMN_TYPES.map(({ value, label }) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+      {type === 'select' && (
+        <input
+          value={choices}
+          onChange={(event) => setChoices(event.target.value)}
+          aria-label="Choices, separated by commas"
+          placeholder="Low, Medium, High"
+          className={`${FIELD} min-w-40 flex-1`}
+        />
+      )}
+      <Button type="submit" size="sm" tone="primary" disabled={!ready}>
+        Add column
+      </Button>
+    </form>
+  )
+}
+
+/** Asks twice, on the same spot: every value of the column goes with it. */
+function DeleteColumn({ name, onDelete }: { name: string; onDelete: () => void }) {
+  const [asking, setAsking] = useState(false)
+
+  if (asking) {
+    return (
+      <Button tone="danger" size="sm" autoFocus onBlur={() => setAsking(false)} onClick={onDelete}>
+        Delete “{name}”
+      </Button>
+    )
+  }
+  return (
+    <span className="opacity-0 transition-opacity duration-(--nook-dur-fast) group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
+      <IconButton
+        label={`Delete the column “${name}”`}
+        size="sm"
+        onClick={() => setAsking(true)}
+      >
+        <Icon name="trash" className="size-3.5" />
+      </IconButton>
+    </span>
   )
 }
 
