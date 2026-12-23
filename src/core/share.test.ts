@@ -190,6 +190,26 @@ describe('the text that travels', () => {
 
 const at = (iso: string) => new Date(iso)
 
+describe('a share written by somebody else’s program', () => {
+  const packed = (page: unknown) => packShare(page as SharedPage, '')
+
+  it.each([
+    ['nothing', null],
+    ['a title that is not text', { ...PAGE, title: { a: 1 } }],
+    ['no content', { title: 'x', files: [] }],
+  ])('is refused in words when it holds %s', async (_what, page) => {
+    await expect(unpackShare(await packed(page), '')).rejects.toThrow(/damaged/)
+  })
+
+  it('opens without the parts that are not what they claim', async () => {
+    const good = { id: 'a', name: 'a.png', type: 'image/png', base64: 'AQID' }
+    const page = { ...PAGE, files: [good, { id: 5 }, null], note: { html: 'x' }, notAfter: 12 }
+
+    expect(await unpackShare(await packed(page), '')).toEqual({ ...PAGE, files: [good] })
+    expect((await unpackShare(await packed({ ...PAGE, files: 'x' }), '')).files).toEqual([])
+  })
+})
+
 describe('the date the sender asked for', () => {
   it('is not past when none was given', () => {
     expect(isPastNotAfter(PAGE, at('2099-01-01T00:00:00.000Z'))).toBe(false)

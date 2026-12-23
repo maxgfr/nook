@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLockControls, useVault, AUTO_LOCK_MINUTES } from '../app/VaultProvider'
 import { MIN_PASSPHRASE_LENGTH } from '../../core/crypto/kdf'
 import { exportParts, parseExport } from '../../core/exportFile'
+import { SHARE_FILE_EXTENSION } from '../../core/share'
 import type { StorageSurvey } from '../../core/storage/wipe'
 import { clearAppCache, isEmpty } from '../../core/storage/wipe'
 import { EMBED_PROVIDERS, type WebAccess } from '../../core/policy'
@@ -27,7 +28,16 @@ import { download } from '../design/download'
 
 const WIPE_WORD = 'ERASE'
 
-export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function SettingsDialog({
+  open,
+  onClose,
+  onOpenShare,
+}: {
+  open: boolean
+  onClose: () => void
+  /** Called with the text of a page someone sent as a file. */
+  onOpenShare: (text: string) => void
+}) {
   const vault = useVault()
   const { lock } = useLockControls()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -35,6 +45,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
   const [busy, setBusy] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [passphrase, setPassphrase] = useState('')
+  const [confirmation, setConfirmation] = useState('')
   const [exported, setExported] = useState(false)
   const [wipeWord, setWipeWord] = useState('')
   const [remaining, setRemaining] = useState<StorageSurvey | null>(null)
@@ -74,6 +85,11 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
 
   const importFile = (file: File) =>
     run('import', async () => {
+      // A page somebody sent is read first, and only then imported.
+      if (file.name.toLowerCase().endsWith(SHARE_FILE_EXTENSION)) {
+        onOpenShare(await file.text())
+        return undefined
+      }
       const count = await vault.importAll(parseExport(await file.text()), 'merge')
       return `${count} page(s) imported.`
     })
@@ -127,16 +143,32 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
                   placeholder={`At least ${MIN_PASSPHRASE_LENGTH} characters`}
                   className="h-8 min-w-56 flex-1 rounded-sm border border-line bg-surface px-2.5 text-sm outline-none placeholder:text-ink-faint"
                 />
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmation}
+                  onChange={(event) => setConfirmation(event.target.value)}
+                  aria-label="New passphrase again"
+                  placeholder="The same, once more"
+                  className="h-8 min-w-56 flex-1 rounded-sm border border-line bg-surface px-2.5 text-sm outline-none placeholder:text-ink-faint"
+                />
                 <Button
                   tone="primary"
                   size="sm"
-                  // Gated on an export, not on a checkbox: the only honest way
+                  // Typed twice, because a slip in a field nobody can read
+                  // would lock the notes for good. Gated on an export, not on a checkbox: the only honest way
                   // to make an irreversible step safe is to have made a copy.
-                  disabled={!exported || passphrase.length < MIN_PASSPHRASE_LENGTH || busy !== null}
+                  disabled={
+                    !exported ||
+                    passphrase.length < MIN_PASSPHRASE_LENGTH ||
+                    passphrase !== confirmation ||
+                    busy !== null
+                  }
                   onClick={() =>
                     void run('passphrase', async () => {
                       await vault.enablePassphrase(passphrase)
                       setPassphrase('')
+                      setConfirmation('')
                       return 'This vault now requires your passphrase.'
                     })
                   }
@@ -144,6 +176,9 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
                   {busy === 'passphrase' ? 'Re-encrypting…' : 'Protect with a passphrase'}
                 </Button>
               </div>
+              {confirmation !== '' && passphrase !== confirmation && (
+                <p className="mt-2 text-xs text-warning">These two do not match.</p>
+              )}
               {!exported && (
                 <p className="mt-2 text-xs text-ink-faint">
                   Export your notes below first — the button unlocks once you have a copy.
@@ -191,7 +226,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
               Import a file
               <input
                 type="file"
-                accept="application/json,.json"
+                accept={`application/json,.json,${SHARE_FILE_EXTENSION}`}
                 className="sr-only"
                 onChange={(event) => {
                   const file = event.target.files?.[0]
@@ -203,7 +238,8 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
           </div>
           <p className="mt-2 text-xs text-ink-faint">
             Importing merges into what is already here; pages that would collide are given new
-            identifiers rather than overwriting anything.
+            identifiers rather than overwriting anything. A page someone sent you (
+            {SHARE_FILE_EXTENSION}) opens here too.
           </p>
         </Section>
 

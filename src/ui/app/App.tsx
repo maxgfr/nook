@@ -15,10 +15,11 @@ import { Sidebar } from '../sidebar/Sidebar'
 import { Button, IconButton } from '../design/Button'
 import { Icon } from '../design/Icon'
 import { CommandPalette } from '../search/CommandPalette'
+import { PageBoundary } from './PageBoundary'
 import { OpenSettingsContext } from './openSettings'
 import { applyUpdate, useUpdateState } from './updates'
 import { shortcutLabel, useShortcut } from './shortcuts'
-import type { SharedPage } from '../../core/share'
+import { SHARE_FILE_EXTENSION, type SharedPage } from '../../core/share'
 import type { DocId } from '../../core/model/types'
 
 /**
@@ -61,6 +62,18 @@ export function App() {
    */
   const [importing, setImporting] = useState<SharedPage | null>(null)
 
+  /**
+   * The text of a `.nookshare` file being read.
+   *
+   * A share that is too big for a link comes as a file, and has to be opened
+   * from here. It is too big for the address too, so it is held in memory.
+   */
+  const [sharedFile, setSharedFile] = useState<string | null>(null)
+  const closeShare = () => {
+    setImporting(null)
+    setSharedFile(null)
+  }
+
   // The share route is answered **before** the vault provider is mounted, and
   // that ordering is the guarantee: opening a link somebody sent must not
   // create an encrypted notebook on the reader's machine. Nothing touches
@@ -68,7 +81,9 @@ export function App() {
   if (route.kind === 'read' && importing === null) {
     return (
       <Suspense fallback={<div className="h-full" aria-busy="true" />}>
-        <ReaderView payload={route.payload} onImport={setImporting} />
+        <PageBoundary key={route.payload}>
+          <ReaderView payload={route.payload} onImport={setImporting} />
+        </PageBoundary>
       </Suspense>
     )
   }
@@ -79,14 +94,37 @@ export function App() {
         <Suspense fallback={<div className="h-full" aria-busy="true" />}>
           <ImportSharedPage page={importing} onCancel={() => setImporting(null)} />
         </Suspense>
+      ) : sharedFile !== null ? (
+        <Suspense fallback={<div className="h-full" aria-busy="true" />}>
+          <PageBoundary onLeave={closeShare}>
+            {importing ? (
+              <ImportSharedPage
+                page={importing}
+                onCancel={() => setImporting(null)}
+                onDone={closeShare}
+              />
+            ) : (
+              <ReaderView payload={sharedFile} onImport={setImporting} onClose={closeShare} />
+            )}
+          </PageBoundary>
+        </Suspense>
       ) : (
-        <Workspace theme={theme} onThemeChange={setTheme} />
+        <Workspace theme={theme} onThemeChange={setTheme} onOpenShare={setSharedFile} />
       )}
     </VaultProvider>
   )
 }
 
-function Workspace({ theme, onThemeChange }: { theme: Theme; onThemeChange: (t: Theme) => void }) {
+function Workspace({
+  theme,
+  onThemeChange,
+  onOpenShare,
+}: {
+  theme: Theme
+  onThemeChange: (t: Theme) => void
+  /** Called with the text of a file someone sent. */
+  onOpenShare: (text: string) => void
+}) {
   const openId = useOpenDocId()
   const navigate = useNavigate()
   const index = useVaultIndex()
@@ -136,11 +174,13 @@ function Workspace({ theme, onThemeChange }: { theme: Theme; onThemeChange: (t: 
         {current ? (
           <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
             <OpenSettingsContext value={openSettings}>
-              <DocEditor key={current} docId={current} onOpenPages={() => setPagesOpen(true)} />
+              <PageBoundary key={current}>
+                <DocEditor docId={current} onOpenPages={() => setPagesOpen(true)} />
+              </PageBoundary>
             </OpenSettingsContext>
           </Suspense>
         ) : (
-          <Welcome onOpenPages={() => setPagesOpen(true)} />
+          <Welcome onOpenPages={() => setPagesOpen(true)} onOpenShare={onOpenShare} />
         )}
       </main>
       <BottomBar
@@ -150,7 +190,11 @@ function Workspace({ theme, onThemeChange }: { theme: Theme; onThemeChange: (t: 
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenMap={() => setMapOpen(true)}
       />
-      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onOpenShare={onOpenShare}
+      />
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
@@ -201,7 +245,13 @@ function useResumeLastPage(current: DocId | null, navigate: (id: DocId | null) =
  * action is offered, and the product's promise is restated where it is put to
  * the test — on first launch, when you decide whether to trust it.
  */
-function Welcome({ onOpenPages }: { onOpenPages: () => void }) {
+function Welcome({
+  onOpenPages,
+  onOpenShare,
+}: {
+  onOpenPages: () => void
+  onOpenShare: (text: string) => void
+}) {
   const vault = useVault()
   const navigate = useNavigate()
 
@@ -230,6 +280,18 @@ function Welcome({ onOpenPages }: { onOpenPages: () => void }) {
       >
         New page
       </Button>
+      <label className="mt-3 inline-flex min-h-8 cursor-pointer items-center rounded-sm px-3 text-sm text-ink-muted hover:bg-hover hover:text-ink">
+        Open a page someone sent you ({SHARE_FILE_EXTENSION})
+        <input
+          type="file"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) void file.text().then(onOpenShare)
+          }}
+        />
+      </label>
     </div>
   )
 }

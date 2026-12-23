@@ -161,11 +161,13 @@ export async function unpackShare(payload: SharePayload, passphrase: string): Pr
   if (!isSealed(payload)) {
     // No key was ever involved, so there is nothing to check and no passphrase
     // to be wrong. Whoever made this chose to send a page in the clear.
+    let page: unknown
     try {
-      return JSON.parse(new TextDecoder().decode(bytesFrom(payload.ct, 'contents'))) as SharedPage
+      page = JSON.parse(new TextDecoder().decode(bytesFrom(payload.ct, 'contents')))
     } catch {
       throw new ShareError('This share is damaged and cannot be read.')
     }
+    return checkedPage(page)
   }
 
   const kdf = kdfFrom(payload)
@@ -176,10 +178,49 @@ export async function unpackShare(payload: SharePayload, passphrase: string): Pr
   // an altered payload are the same event to the AEAD, and the interface is the
   // right place to guess which is likelier.
   try {
-    return await openJson<SharedPage>(key, envelope, CONTEXT)
+    return checkedPage(await openJson<unknown>(key, envelope, CONTEXT))
   } finally {
     key.fill(0)
   }
+}
+
+/**
+ * The page inside a share, or a refusal.
+ *
+ * Anyone can write a share, and the reader draws whatever comes out of it: a
+ * title that is not text, or a list of files that is not a list, would take the
+ * whole screen down with nothing to say why.
+ */
+function checkedPage(value: unknown): SharedPage {
+  const page = value as Partial<Record<keyof SharedPage, unknown>> | null
+  if (
+    typeof page !== 'object' ||
+    page === null ||
+    typeof page.title !== 'string' ||
+    typeof page.content !== 'object' ||
+    page.content === null
+  ) {
+    throw new ShareError('This share is damaged and cannot be read.')
+  }
+  return {
+    title: page.title,
+    content: page.content as JsonValue,
+    files: Array.isArray(page.files) ? page.files.filter(isSharedFile) : [],
+    sharedAt: typeof page.sharedAt === 'string' ? page.sharedAt : '',
+    ...(typeof page.notAfter === 'string' ? { notAfter: page.notAfter } : {}),
+    ...(typeof page.note === 'string' ? { note: page.note } : {}),
+  }
+}
+
+function isSharedFile(value: unknown): value is SharedFile {
+  const file = value as Partial<Record<keyof SharedFile, unknown>> | null
+  return (
+    typeof file?.id === 'string' &&
+    file.id !== '' &&
+    typeof file.name === 'string' &&
+    typeof file.type === 'string' &&
+    typeof file.base64 === 'string'
+  )
 }
 
 function kdfFrom(payload: SharePayload): KdfParams {

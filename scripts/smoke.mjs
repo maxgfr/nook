@@ -826,6 +826,7 @@ try {
   )
   await sleep(1200)
   await setInput('input[aria-label="New passphrase"]', PASSPHRASE)
+  await setInput('input[aria-label="New passphrase again"]', PASSPHRASE)
   await sleep(300)
   await evaluate(
     `[...document.querySelectorAll('dialog[aria-label="Settings"] button')].find((b) => b.textContent.includes('Protect with a passphrase')).click()`,

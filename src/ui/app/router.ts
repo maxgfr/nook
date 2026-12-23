@@ -26,9 +26,18 @@ export type Route =
   /** A page someone shared, still encrypted. Only the reader can open it. */
   | { readonly kind: 'read'; readonly payload: string }
 
-function parse(hash: string): Route {
+/** An address cut in the middle of a `%xx` names no page; it is not an error. */
+function decoded(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return ''
+  }
+}
+
+export function parse(hash: string): Route {
   if (hash.startsWith(DOC_PREFIX)) {
-    const id = decodeURIComponent(hash.slice(DOC_PREFIX.length))
+    const id = decoded(hash.slice(DOC_PREFIX.length))
     return id === '' ? { kind: 'home' } : { kind: 'doc', id }
   }
   if (hash.startsWith(READ_PREFIX)) {

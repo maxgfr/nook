@@ -27,8 +27,11 @@ import { ReadOnlyBlocks } from '../editor/schema'
 export function ReaderView({
   payload,
   onImport,
+  onClose,
 }: {
   payload: string
+  /** Present when the share was opened as a file, from inside the notebook. */
+  onClose?: () => void
   /**
    * Hands the decrypted page up to `App`, which mounts the vault around the
    * import step.
@@ -129,6 +132,7 @@ export function ReaderView({
           <Button tone="primary" type="submit" disabled={busy || (sealed && passphrase === '')}>
             {busy ? 'Opening…' : sealed ? 'Open' : 'Read it'}
           </Button>
+          {onClose && <Button onClick={onClose}>Back to my notebook</Button>}
         </form>
 
         {error && (
@@ -192,6 +196,11 @@ export function ReaderView({
             <Button tone="primary" size="sm" onClick={() => onImport(page)}>
               Import into my notebook
             </Button>
+            {onClose && (
+              <Button size="sm" onClick={onClose}>
+                Back to my notebook
+              </Button>
+            )}
           </div>
         </div>
 
@@ -254,7 +263,15 @@ function SharedBlocks({ page }: { page: SharedPage }) {
  * created, if they had none — and it should happen because they asked, not
  * because they clicked a link.
  */
-export function ImportSharedPage({ page, onCancel }: { page: SharedPage; onCancel: () => void }) {
+export function ImportSharedPage({
+  page,
+  onCancel,
+  onDone,
+}: {
+  page: SharedPage
+  onCancel: () => void
+  onDone?: () => void
+}) {
   const vault = useVault()
   const navigate = useNavigate()
   const [state, setState] = useState<
@@ -270,7 +287,10 @@ export function ImportSharedPage({ page, onCancel }: { page: SharedPage; onCance
       // is what takes the application out of the reader and into the notebook
       // — and landing on the page is a better confirmation than any sentence
       // claiming it worked.
-      .then((created) => navigate(created.id))
+      .then((created) => {
+        navigate(created.id)
+        onDone?.()
+      })
       .catch((cause: unknown) =>
         setState({ kind: 'failed', why: cause instanceof Error ? cause.message : String(cause) }),
       )
