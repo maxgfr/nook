@@ -117,21 +117,28 @@ function rooted(docs: ReadonlyMap<string, Doc>): Doc[] {
 /**
  * Points content at the new names of the pages and files it refers to.
  *
- * Structural, like `referencedBlobIds`: a reference is a string holding exactly
- * an identifier, or an identifier after `nook:`.
+ * Only where a reference is kept: `docId` names an embedded page, and `url`
+ * names a stored file after `nook:`. The same characters anywhere else — in a
+ * sentence, a caption, the cell of a table — are something a person wrote, and
+ * an import has no business changing it.
  */
 export function renamed(content: JsonValue, names: ReadonlyMap<string, string>): JsonValue {
   if (names.size === 0) return content
-  if (typeof content === 'string') {
-    const prefix = content.startsWith(BLOB_PREFIX) ? BLOB_PREFIX : ''
-    const next = names.get(content.slice(prefix.length))
-    return next === undefined ? content : `${prefix}${next}`
-  }
   if (Array.isArray(content)) return content.map((child) => renamed(child, names))
   if (content === null || typeof content !== 'object') return content
   return Object.fromEntries(
-    Object.entries(content).map(([key, child]) => [key, renamed(child, names)]),
+    Object.entries(content).map(([key, child]) => [
+      key,
+      typeof child === 'string' ? renamedReference(key, child, names) : renamed(child, names),
+    ]),
   )
+}
+
+function renamedReference(key: string, value: string, names: ReadonlyMap<string, string>): string {
+  if (key === 'docId') return names.get(value) ?? value
+  if (key !== 'url' || !value.startsWith(BLOB_PREFIX)) return value
+  const next = names.get(value.slice(BLOB_PREFIX.length))
+  return next === undefined ? value : `${BLOB_PREFIX}${next}`
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

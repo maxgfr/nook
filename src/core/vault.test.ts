@@ -774,6 +774,27 @@ describe('importing what may be damaged or already here', () => {
   })
 })
 
+describe('importing text that reads like a reference', () => {
+  it('leaves what someone wrote as it was', async () => {
+    const vault = await freshVault()
+    const inner = await vault.createDoc({ title: 'Inner' })
+    const outer = await vault.createDoc({ title: 'Outer' })
+    const written = [
+      { type: 'paragraph', content: [{ type: 'text', text: inner.id }] },
+      { type: 'image', props: { url: 'https://example.com/a.png', caption: `nook:${inner.id}` } },
+      { type: 'table', cells: [inner.id] },
+    ]
+    await vault.saveDoc(outer.id, { content: written })
+
+    await vault.importAll(await vault.exportAll(), 'merge')
+
+    const copy = Object.values(vault.index.docs).find(
+      (doc) => doc.title === 'Outer' && doc.id !== outer.id,
+    )
+    expect((await vault.readDoc(copy?.id ?? '')).content).toEqual(written)
+  })
+})
+
 /** The same notebook, opened twice, and its name to open it again. */
 async function twoWindows(): Promise<{ name: string; one: Vault; two: Vault }> {
   const name = `nook-vault-windows-${++counter}`
