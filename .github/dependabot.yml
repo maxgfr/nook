@@ -29,7 +29,7 @@ updates:
       default-days: 3
     groups:
       actions:
-        patterns: ["*"]
+        patterns: ['*']
 
   - package-ecosystem: docker
     directory: /
