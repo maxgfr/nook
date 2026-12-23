@@ -565,6 +565,8 @@ const STATUS: Record<UpdateState, string> = {
   // here would read as "up to date", which is a claim this build cannot make.
   unsupported: 'This copy is not watched for updates — it is running without a service worker.',
   idle: 'Up to date.',
+  unreachable:
+    'Could not check for a newer version: the site did not answer. This copy works without it.',
   checking: 'Asking for a newer version…',
   ready: 'A new version is ready. Reload to move onto it.',
 }

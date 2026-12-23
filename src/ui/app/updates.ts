@@ -11,7 +11,7 @@
  * and then sat there for as long as the phone lived.
  *
  * So: register the worker here, watch for the one that is waiting, and give the
- * interface something to show. Three states are enough — see `UpdateState`.
+ * interface something to show. See `UpdateState`.
  *
  * **Registration is written out rather than imported from
  * `virtual:pwa-register`.** That module pulls in `workbox-window` as a chunk of
@@ -36,6 +36,8 @@ export type UpdateState =
   | 'unsupported'
   /** Registered, nothing waiting. */
   | 'idle'
+  /** The last check could not reach the host, so nothing is known. */
+  | 'unreachable'
   /** A check asked for by a person is in flight. */
   | 'checking'
   /** A new version is installed and waiting for permission to take over. */
@@ -78,15 +80,16 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
+/** What is known of a newer version right now. */
+export function updateState(): UpdateState {
+  return state
+}
+
 export function useUpdateState(): UpdateState {
   // The server snapshot is never rendered — this application has no server —
   // but `useSyncExternalStore` wants one, and 'unsupported' is the truthful
   // answer anywhere the worker does not exist.
-  return useSyncExternalStore(
-    subscribe,
-    () => state,
-    () => 'unsupported' as const,
-  )
+  return useSyncExternalStore(subscribe, updateState, () => 'unsupported' as const)
 }
 
 /**
@@ -154,32 +157,38 @@ function startWatching(): void {
 /**
  * Asks the host whether it has something newer.
  *
- * Silent on failure, and that is the point: being unable to reach the host is
+ * Quiet on failure, and that is the point: being unable to reach the host is
  * the normal condition of an application that promises to work without a
  * network. A notebook opened on a train must not report an error for having
- * failed to do something nobody asked for.
+ * failed to do something nobody asked for. Settings, for whoever looks, says
+ * that nothing could be checked rather than that nothing is newer.
  */
 async function check(): Promise<void> {
   if (!registration) return
   lastCheck = Date.now()
+  let reached = true
   try {
     await registration.update()
   } catch {
-    // Offline, or the host is down. Neither is news.
+    // Offline, or the host is down.
+    reached = false
   }
+  if (registration.waiting) setState('ready')
+  // Another window may already have moved to the version announced here. This
+  // one still runs the old files, so the offer to reload stays.
+  else if (state !== 'ready') setState(reached ? 'idle' : 'unreachable')
 }
 
 /**
  * The check behind the "Check for updates" button.
  *
  * Differs from the automatic one in exactly one way: a person is watching, so
- * the state moves visibly and comes back to rest even when nothing was found.
+ * the state moves visibly before it comes back to rest.
  */
 export async function checkForUpdate(): Promise<void> {
   if (!registration) return
   setState('checking')
   await check()
-  setState(registration.waiting ? 'ready' : 'idle')
 }
 
 /**
