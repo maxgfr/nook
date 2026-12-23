@@ -303,20 +303,51 @@ try {
     await evaluate(`document.querySelectorAll('.bn-editor span[style*="color"]').length > 3`),
   )
 
-  await evaluate(`
-    (() => {
-      const editable = document.querySelector('.bn-editor[contenteditable=true]')
-      const data = new DataTransfer()
-      data.setData('text/plain', '# Pasted heading\\n\\n## Pasted subheading\\n\\n- one\\n- two')
-      editable.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
-    })()
-  `)
-  await sleep(2000)
+  const paste = async (text) => {
+    await evaluate(`
+      (() => {
+        const editable = document.querySelector('.bn-editor[contenteditable=true]')
+        const data = new DataTransfer()
+        data.setData('text/plain', ${JSON.stringify(text)})
+        editable.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+      })()
+    `)
+    await sleep(2000)
+  }
+  const codeOnPage = () =>
+    evaluate(`document.querySelector('[data-content-type=codeBlock] code')?.textContent ?? ''`)
+
+  // The caret is still in the code. A `#` or a dash there is a comment or an
+  // operator, not a title, and pasting must not cost what is already written.
+  await pressKey('\r')
+  await paste('- kept as typed\n- in the code')
+  const code = await codeOnPage()
+  check(
+    'Markdown pasted into code stays code, below what was there',
+    code.includes('print("hello")') && code.includes('- kept as typed\n- in the code'),
+    JSON.stringify(code),
+  )
+
+  // Enter three times at the end of the code is how the editor leaves it, onto
+  // an empty line below.
+  for (let i = 0; i < 3; i++) {
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...enter })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
+  }
+  await sleep(400)
+
+  await paste('# Pasted heading\n\n## Pasted subheading\n\n- one\n- two')
   check(
     'pasted Markdown becomes real blocks',
     await evaluate(
       `[...document.querySelectorAll('[data-content-type]')].map((e) => e.dataset.contentType).join() .includes('heading')`,
     ),
+  )
+  check(
+    'and the code above them is still there',
+    (await codeOnPage()).includes('print("hello")'),
+    JSON.stringify(await codeOnPage()),
   )
 
   await evaluate(`
