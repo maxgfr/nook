@@ -1,90 +1,67 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { SaveQueue, type SaveState } from './saveQueue'
 
 /**
- * Debounced autosave.
+ * Debounced autosave, tied to the life of the page being edited.
  *
- * There is no "Save" button in Nook, so this module carries the promise of
- * losing nothing. Three moments matter, and forgetting them is the usual way
- * to lose the last paragraph written:
+ * What to write and when to try again is `SaveQueue`'s business. This adds the
+ * moments only a browser knows about:
  *
- *   - after a pause in typing (the common case);
- *   - when the tab goes to the background or closes, because a pending timer
- *     will never fire;
- *   - on unmount, typically when changing page.
- *
- * On failure, the changes go back into the queue rather than being thrown
- * away: the next keystroke will retry, and the state moves to `error` so the
- * interface can say so.
+ *   - the tab goes to the background or closes, and a pending timer will never
+ *     fire;
+ *   - the component goes away, typically when changing page;
+ *   - the window is about to close with something still unsaved: the browser
+ *     then asks before leaving.
  */
 
-export type SaveState = 'saved' | 'pending' | 'saving' | 'error'
+export type { SaveState } from './saveQueue'
 
-export function useAutosave<Patch extends object>(
-  save: (patch: Patch) => Promise<unknown>,
-  delay = 600,
-) {
+export function useAutosave<Patch extends object>(save: (patch: Patch) => Promise<unknown>) {
   const [state, setState] = useState<SaveState>('saved')
-  const queued = useRef<Partial<Patch>>({})
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  // The save function changes identity on every render; we keep the latest one
-  // without recreating `flush`, whose stability the effect cleanup depends on.
-  // Written after the render is committed: a render React discards must not
-  // decide where the next save goes.
-  const saveRef = useRef(save)
-  useLayoutEffect(() => {
-    saveRef.current = save
-  })
-
-  const flush = useCallback(async () => {
-    if (timer.current !== null) {
-      clearTimeout(timer.current)
-      timer.current = null
-    }
-    const patch = queued.current
-    if (Object.keys(patch).length === 0) return
-
-    queued.current = {}
-    setState('saving')
-    try {
-      await saveRef.current(patch as Patch)
-      // A keystroke during the write may have refilled the queue: do not
-      // report "saved" while something is still queued.
-      setState(Object.keys(queued.current).length > 0 ? 'pending' : 'saved')
-    } catch {
-      // What has just arrived is newer than what we were trying to write:
-      // the queue takes priority over the patch put back into it.
-      queued.current = { ...patch, ...queued.current }
-      setState('error')
-    }
-  }, [])
-
-  const schedule = useCallback(
-    (patch: Partial<Patch>) => {
-      queued.current = { ...queued.current, ...patch }
-      setState('pending')
-      if (timer.current !== null) clearTimeout(timer.current)
-      timer.current = setTimeout(() => void flush(), delay)
-    },
-    [delay, flush],
+  const [error, setError] = useState<unknown>(null)
+  const [queue] = useState(
+    () =>
+      new SaveQueue<Patch>(save, {
+        onState: (next, cause) => {
+          setState(next)
+          if (next === 'error') setError(cause)
+        },
+      }),
   )
+
+  // The save function changes identity on every render. Handed over after the
+  // render is committed: a render React discards must not decide where the next
+  // save goes.
+  useLayoutEffect(() => queue.writeWith(save))
 
   useEffect(() => {
     const onHidden = () => {
       // `visibilitychange` is the last reliable signal on mobile: `unload`
       // is not guaranteed there when the system closes the tab.
-      if (document.visibilityState === 'hidden') void flush()
+      if (document.visibilityState === 'hidden') void queue.flush()
     }
-    const onPageHide = () => void flush()
+    const onPageHide = () => void queue.flush()
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!queue.unsaved) return
+      // Encrypting and writing takes longer than a closing page is given.
+      void queue.flush()
+      event.preventDefault()
+    }
 
     document.addEventListener('visibilitychange', onHidden)
     globalThis.addEventListener('pagehide', onPageHide)
+    globalThis.addEventListener('beforeunload', onBeforeUnload)
     return () => {
       document.removeEventListener('visibilitychange', onHidden)
       globalThis.removeEventListener('pagehide', onPageHide)
-      void flush()
+      globalThis.removeEventListener('beforeunload', onBeforeUnload)
+      queue.release()
     }
-  }, [flush])
+  }, [queue])
 
-  return { state, schedule, flush }
+  const schedule = useCallback((patch: Partial<Patch>) => queue.schedule(patch), [queue])
+  const flush = useCallback(() => queue.flush(), [queue])
+  const isUnsaved = useCallback(() => queue.unsaved, [queue])
+
+  return { state, error: state === 'error' ? error : null, schedule, flush, isUnsaved }
 }

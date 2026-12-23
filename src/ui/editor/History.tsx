@@ -15,7 +15,14 @@ import { Button } from '../design/Button'
  * panel that is always open and always empty teaches people to stop looking
  * at it.
  */
-export function History({ docId }: { docId: DocId }) {
+export function History({
+  docId,
+  flush,
+}: {
+  docId: DocId
+  /** Saves what the editor still holds. */
+  flush: () => Promise<boolean>
+}) {
   const vault = useVault()
   const index = useVaultIndex()
   const [open, setOpen] = useState(false)
@@ -109,8 +116,11 @@ export function History({ docId }: { docId: DocId }) {
                 <Button
                   size="sm"
                   onClick={() =>
-                    void vault
-                      .restore(docId, snapshot.at)
+                    // Whatever is still being typed goes in first: it becomes
+                    // the version this one replaces, instead of landing on top
+                    // of it as the page reloads.
+                    void flush()
+                      .then(() => vault.restore(docId, snapshot.at))
                       // Reloading is blunt, and it is honest: the editor holds
                       // its own copy of the document, so replacing the text
                       // underneath it would leave the two disagreeing.

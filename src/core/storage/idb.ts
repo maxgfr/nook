@@ -54,18 +54,27 @@ export class StorageError extends Error {
   override readonly name = 'StorageError'
 }
 
+/** A full device is the one failure a person can do something about. */
+function failure(what: string, cause: unknown): StorageError {
+  const full = (cause as { name?: unknown } | null)?.name === 'QuotaExceededError'
+  return new StorageError(
+    full ? 'There is no room left on this device. Free some space.' : what,
+    { cause },
+  )
+}
+
 function promisify<T>(req: IDBRequest<T>, what: string): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(new StorageError(`${what} failed.`, { cause: req.error }))
+    req.onerror = () => reject(failure(`${what} failed.`, req.error))
   })
 }
 
 function settled(tx: IDBTransaction, what: string): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(new StorageError(`${what} failed.`, { cause: tx.error }))
-    tx.onabort = () => reject(new StorageError(`${what} was aborted.`, { cause: tx.error }))
+    tx.onerror = () => reject(failure(`${what} failed.`, tx.error))
+    tx.onabort = () => reject(failure(`${what} was aborted.`, tx.error))
   })
 }
 
@@ -188,9 +197,7 @@ export async function writeBatch(db: IDBDatabase, entries: readonly BatchEntry[]
     // `done` rejects with the abort; the error worth reporting is the one
     // that caused it, so that rejection is consumed here.
     done.catch(() => undefined)
-    throw error instanceof StorageError
-      ? error
-      : new StorageError(`${what} failed.`, { cause: error })
+    throw error instanceof StorageError ? error : failure(`${what} failed.`, error)
   }
   return done
 }

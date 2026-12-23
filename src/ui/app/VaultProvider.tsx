@@ -4,7 +4,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   useSyncExternalStore,
   type ComponentType,
@@ -58,19 +57,14 @@ export function VaultProvider({
   fallback: ComponentType<{ state: BootState; controls: LockControls }>
 }) {
   const [state, setState] = useState<State>({ status: 'opening' })
-  const vaultRef = useRef<Vault | null>(null)
+  /** Counts the openings: another window can force a new one. */
+  const [opening, setOpening] = useState(0)
 
-  const lock = useCallback(() => {
-    vaultRef.current?.close()
-    vaultRef.current = null
-    setState({ status: 'locked' })
-  }, [])
+  const lock = useCallback(() => setState({ status: 'locked' }), [])
 
   const unlock = useCallback(async (passphrase: string) => {
     try {
-      const vault = await Vault.unlock(passphrase)
-      vaultRef.current = vault
-      setState({ status: 'ready', vault })
+      setState({ status: 'ready', vault: await Vault.unlock(passphrase) })
     } catch (cause) {
       setState({ status: 'locked', error: cause instanceof Error ? cause.message : String(cause) })
     }
@@ -97,7 +91,6 @@ export function VaultProvider({
           vault.close()
           return
         }
-        vaultRef.current = vault
         setState({ status: 'ready', vault })
       })
       .catch((error: unknown) => {
@@ -111,21 +104,39 @@ export function VaultProvider({
 
     return () => {
       cancelled = true
-      /*
-       * Closed on the way out, not just when an opening is cancelled.
-       *
-       * This provider used to be mounted once and never removed, so leaking the
-       * connection cost nothing. It is now also mounted by the reader when
-       * someone imports a page they were sent — and importing then moves the
-       * application to that page, which unmounts this one and mounts another.
-       * Two live connections to the same database is not an error in itself,
-       * but IndexedDB blocks a version upgrade while any are open, so the leak
-       * would surface as a migration that hangs on the next release.
-       */
-      vaultRef.current?.close()
-      vaultRef.current = null
     }
-  }, [])
+  }, [opening])
+
+  /*
+   * A vault is closed when the screen stops using it — on locking, and on the
+   * way out, not just when an opening is cancelled.
+   *
+   * From an effect rather than from `lock` itself, because the editor saves
+   * what is left as it disappears and needs a vault to save it in. By the time
+   * this runs, it has asked.
+   *
+   * On the way out too: this provider is also mounted by the reader when
+   * someone imports a page they were sent, and importing then moves the
+   * application to that page, which unmounts this one and mounts another. Two
+   * live connections to the same database is not an error in itself, but
+   * IndexedDB blocks a version upgrade while any are open, so the leak would
+   * surface as a migration that hangs on the next release.
+   */
+  const vault = state.status === 'ready' ? state.vault : null
+  useEffect(() => {
+    if (!vault) return
+    // Erased or given another passphrase in another window: start over, which
+    // leads to the lock screen or to an empty notebook, whichever is true.
+    const unsubscribe = vault.subscribe(() => {
+      if (!vault.superseded) return
+      setState({ status: 'opening' })
+      setOpening((current) => current + 1)
+    })
+    return () => {
+      unsubscribe()
+      vault.close()
+    }
+  }, [vault])
 
   const controls = useMemo<LockControls>(() => ({ unlock, lock }), [unlock, lock])
   const lockable = state.status === 'ready' && state.vault.protection.kind === 'passphrase'

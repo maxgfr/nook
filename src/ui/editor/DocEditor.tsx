@@ -80,26 +80,53 @@ export function DocEditor({
   }
   if (!doc) return <EditorSkeleton />
 
-  return <LoadedEditor key={doc.id} doc={doc} onOpenPages={onOpenPages} />
+  // The date is part of the key, so a version written in another window takes
+  // the place of the one shown here.
+  return (
+    <LoadedEditor
+      key={`${doc.id}/${doc.updatedAt}`}
+      doc={doc}
+      onOpenPages={onOpenPages}
+      onNewer={setDoc}
+    />
+  )
 }
 
 type DocPatch = { title: string; content: JsonValue }
 
 export type { CollectionContent }
 
-function LoadedEditor({ doc, onOpenPages }: { doc: Doc; onOpenPages: () => void }) {
+function LoadedEditor({
+  doc,
+  onOpenPages,
+  onNewer,
+}: {
+  doc: Doc
+  onOpenPages: () => void
+  /** Called with the page as another window has just left it. */
+  onNewer: (doc: Doc) => void
+}) {
   const vault = useVault()
   const index = useVaultIndex()
   const navigate = useNavigate()
 
   // The policy is read at each save rather than captured once, so changing it
   // in Settings applies from the next keystroke instead of the next reload.
-  const { state, schedule, flush } = useAutosave<DocPatch>((patch) => {
+  /** The content this editor last loaded or handed over to be saved. */
+  const base = useRef(doc.content)
+  /** Which version of the page the editor is showing, as the index dates it. */
+  const shown = useRef(doc.updatedAt)
+
+  const { state, error, schedule, flush, isUnsaved } = useAutosave<DocPatch>(async (patch) => {
     const policy = readSnapshotPolicy()
-    return vault.saveDoc(doc.id, patch, {
+    const startedFrom = base.current
+    if (patch.content !== undefined) base.current = patch.content
+    const saved = await vault.saveDoc(doc.id, patch, {
       snapshot: policy.automatic ? 'auto' : 'never',
       intervalMs: policy.everyMinutes * MINUTE_MS,
+      base: startedFrom,
     })
+    shown.current = saved.updatedAt
   })
 
   const trail = ancestorsOf(index, doc.id)
@@ -113,6 +140,33 @@ function LoadedEditor({ doc, onOpenPages }: { doc: Doc; onOpenPages: () => void 
   // remounts this with the right seed.
   const [title, setTitle] = useState(doc.title)
   const [shareOpen, setShareOpen] = useState(false)
+  // What is shared is what is stored, so the last words go in first.
+  const openShare = useCallback(() => void flush().then(() => setShareOpen(true)), [flush])
+
+  /*
+   * The same page, written in another window.
+   *
+   * Taken over only while nothing here is waiting to be saved: typing in one
+   * window must never be swept away by the other. A version kept by hand also
+   * moves the date without touching the text, hence the comparison.
+   */
+  const summary = index.docs[doc.id]
+  useEffect(() => {
+    if (state !== 'saved' || !summary || summary.updatedAt === shown.current) return
+    let cancelled = false
+    void vault.readDoc(doc.id).then(
+      (newer) => {
+        if (cancelled || isUnsaved()) return
+        shown.current = newer.updatedAt
+        const same = JSON.stringify(newer.content) === JSON.stringify(base.current)
+        if (!same || newer.title !== title) onNewer(newer)
+      },
+      () => undefined,
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [vault, doc.id, summary, state, title, isUnsaved, onNewer])
 
   /**
    * The editor lives in `RichTextBody`, and the button that exports it lives up
@@ -144,7 +198,7 @@ function LoadedEditor({ doc, onOpenPages }: { doc: Doc; onOpenPages: () => void 
   const prose = !isCollection(doc.content)
 
   useShortcut('s', () => exportMarkdown.current?.(), { enabled: prose })
-  useShortcut('l', () => setShareOpen(true), { shift: true })
+  useShortcut('l', openShare, { shift: true })
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -191,7 +245,7 @@ function LoadedEditor({ doc, onOpenPages }: { doc: Doc; onOpenPages: () => void 
           <Button
             size="sm"
             title={`Share this page (${shortcutLabel('l', true)})`}
-            onClick={() => setShareOpen(true)}
+            onClick={openShare}
           >
             Share
             <Shortcut keys={shortcutLabel('l', true)} />
@@ -199,6 +253,17 @@ function LoadedEditor({ doc, onOpenPages }: { doc: Doc; onOpenPages: () => void 
         </div>
         <ShareDialog docId={doc.id} open={shareOpen} onClose={() => setShareOpen(false)} />
       </header>
+      {error !== null && (
+        <p
+          role="alert"
+          data-print-hide
+          className="shrink-0 border-b border-line px-3 py-2 text-sm text-danger md:px-6"
+        >
+          What you have just written is not saved yet, so keep this window open.{' '}
+          {error instanceof Error ? error.message : String(error)} Nook tries again every few
+          seconds.
+        </p>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {/* The generous bottom padding is not decoration. Menus in the editor
@@ -239,7 +304,7 @@ function LoadedEditor({ doc, onOpenPages }: { doc: Doc; onOpenPages: () => void 
           )}
 
           <Backlinks docId={doc.id} onOpen={navigate} />
-          <History docId={doc.id} />
+          <History docId={doc.id} flush={flush} />
         </div>
       </div>
     </div>
@@ -587,7 +652,7 @@ function toInitialContent(content: JsonValue): PartialBlock[] | undefined {
  * version instead would quietly keep something slightly older than what was
  * asked for.
  */
-function SnapshotButton({ docId, flush }: { docId: DocId; flush: () => Promise<void> }) {
+function SnapshotButton({ docId, flush }: { docId: DocId; flush: () => Promise<boolean> }) {
   const vault = useVault()
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
@@ -610,8 +675,9 @@ function SnapshotButton({ docId, flush }: { docId: DocId; flush: () => Promise<v
     setBusy(true)
     setSaid(null)
     try {
-      await flush()
-      say((await vault.snapshot(docId)) ? 'Kept' : 'Nothing new to keep')
+      // The version on screen could not be stored, so there is none to keep.
+      if (!(await flush())) say('Could not save')
+      else say((await vault.snapshot(docId)) ? 'Kept' : 'Nothing new to keep')
     } catch (cause) {
       say(cause instanceof Error ? cause.message : String(cause))
     } finally {
