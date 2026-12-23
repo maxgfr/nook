@@ -8,6 +8,7 @@ import {
   newCollection,
   removeProperty,
   removeRow,
+  restoreRow,
   setCell,
   visibleRows,
   type CollectionContent,
@@ -57,6 +58,17 @@ describe('a new database', () => {
 })
 
 describe('rows and columns', () => {
+  it('puts a deleted row back where it was, once', () => {
+    const { collection } = fixture()
+    const rows = ['a', 'b', 'c'].map((id) => ({ id, cells: {} }))
+    const full = { ...collection, rows }
+    const without = removeRow(full, 'b')
+
+    expect(ids(without.rows)).toEqual(['a', 'c'])
+    expect(ids(restoreRow(without, { id: 'b', cells: {} }, 1).rows)).toEqual(['a', 'b', 'c'])
+    expect(restoreRow(full, { id: 'b', cells: {} }, 1)).toBe(full)
+  })
+
   it('adds, edits and removes a row', () => {
     const { collection, name } = fixture()
     const row = emptyRow(nextId, collection.properties)

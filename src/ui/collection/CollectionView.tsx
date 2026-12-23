@@ -4,6 +4,7 @@ import {
   emptyRow,
   groupRows,
   removeRow,
+  restoreRow,
   setCell,
   updateView,
   visibleRows,
@@ -37,11 +38,18 @@ export function CollectionView({
 }) {
   const [viewId, setViewId] = useState(collection.views[0]?.id ?? '')
   const view = collection.views.find((candidate) => candidate.id === viewId) ?? collection.views[0]
+  /** The last row deleted, and where it was, for as long as it can come back. */
+  const [removed, setRemoved] = useState<{ row: Row; at: number } | null>(null)
 
   if (!view) return null
 
   const edit = (rowId: string, propertyId: string, value: Cell) =>
     onChange(setCell(collection, rowId, propertyId, value))
+
+  const remove = (row: Row) => {
+    setRemoved({ row, at: collection.rows.findIndex((candidate) => candidate.id === row.id) })
+    onChange(removeRow(collection, row.id))
+  }
 
   return (
     <section className="mt-6">
@@ -79,10 +87,28 @@ export function CollectionView({
       </div>
 
       {view.kind === 'table' && (
-        <TableView collection={collection} view={view} onEdit={edit} onChange={onChange} />
+        <TableView collection={collection} view={view} onEdit={edit} onRemove={remove} />
       )}
       {view.kind === 'board' && <BoardView collection={collection} view={view} onEdit={edit} />}
       {view.kind === 'calendar' && <CalendarView collection={collection} view={view} />}
+
+      {/* Always there, so a screen reader announces what appears inside it. */}
+      <p role="status" className="mt-2 flex items-center gap-1 text-xs text-ink-muted">
+        {removed && (
+          <>
+            Row deleted.
+            <Button
+              size="sm"
+              onClick={() => {
+                onChange(restoreRow(collection, removed.row, removed.at))
+                setRemoved(null)
+              }}
+            >
+              Undo
+            </Button>
+          </>
+        )}
+      </p>
     </section>
   )
 }
@@ -135,12 +161,12 @@ function TableView({
   collection,
   view,
   onEdit,
-  onChange,
+  onRemove,
 }: {
   collection: CollectionContent
   view: View
   onEdit: (rowId: string, propertyId: string, value: Cell) => void
-  onChange: (next: CollectionContent) => void
+  onRemove: (row: Row) => void
 }) {
   const rows = visibleRows(collection, view)
 
@@ -180,11 +206,11 @@ function TableView({
                 </td>
               ))}
               <td className="border-b border-line px-1 text-right">
-                <span className="opacity-0 transition-opacity duration-(--nook-dur-fast) group-hover:opacity-100 group-focus-within:opacity-100">
+                <span className="opacity-0 transition-opacity duration-(--nook-dur-fast) group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
                   <IconButton
                     label="Delete row"
                     size="sm"
-                    onClick={() => onChange(removeRow(collection, row.id))}
+                    onClick={() => onRemove(row)}
                   >
                     <Icon name="trash" className="size-3.5" />
                   </IconButton>
@@ -283,11 +309,13 @@ function CardMeta({
  *
  * The month shown is the one holding the earliest dated row, not today. A
  * calendar that opens on an empty current month while every entry sits in
- * March looks broken.
+ * March looks broken. From there, the arrows go to the others.
  */
 function CalendarView({ collection, view }: { collection: CollectionContent; view: View }) {
   // Read once: the clock is not something a render may consult.
   const [today] = useState(() => new Date())
+  /** How many months away from the opening one. */
+  const [away, setAway] = useState(0)
   const rows = visibleRows(collection, view)
   const dateProperty =
     collection.properties.find((property) => property.id === view.groupBy) ??
@@ -310,7 +338,8 @@ function CalendarView({ collection, view }: { collection: CollectionContent; vie
   }
 
   const first = [...byDay.keys()].toSorted()[0]
-  const anchor = first ? new Date(`${first}T00:00:00`) : today
+  const opening = first ? new Date(`${first}T00:00:00`) : today
+  const anchor = new Date(opening.getFullYear(), opening.getMonth() + away, 1)
   const year = anchor.getFullYear()
   const month = anchor.getMonth()
   const daysInMonth = new Date(year, month + 1, 0).getDate()
@@ -319,13 +348,21 @@ function CalendarView({ collection, view }: { collection: CollectionContent; vie
 
   return (
     <div className="mt-3">
-      <h3 className="pb-2 text-xs font-medium text-ink-faint">
+      <div className="flex items-center gap-1 pb-2">
+        <IconButton label="Previous month" size="sm" onClick={() => setAway(away - 1)}>
+          <Icon name="chevron" className="size-3.5 rotate-180" />
+        </IconButton>
+        <IconButton label="Next month" size="sm" onClick={() => setAway(away + 1)}>
+          <Icon name="chevron" className="size-3.5" />
+        </IconButton>
+        <h3 aria-live="polite" className="text-xs font-medium text-ink-faint">
         {/* Formatted in English rather than the browser's locale: the weekday
             headers below are English, and one calendar showing "août 2026"
             above "Mon Tue Wed" reads as unfinished. The dates themselves stay
             as the user stored them. */}
-        {anchor.toLocaleString('en', { month: 'long', year: 'numeric' })}
-      </h3>
+          {anchor.toLocaleString('en', { month: 'long', year: 'numeric' })}
+        </h3>
+      </div>
       <div className="grid grid-cols-7 gap-px overflow-hidden rounded-sm border border-line bg-line">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label) => (
           <div key={label} className="bg-sunken px-2 py-1 text-2xs text-ink-faint">

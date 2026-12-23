@@ -106,6 +106,12 @@ export function removeRow(collection: CollectionContent, rowId: string): Collect
   return { ...collection, rows: collection.rows.filter((row) => row.id !== rowId) }
 }
 
+/** Puts a deleted row back where it was. */
+export function restoreRow(collection: CollectionContent, row: Row, at: number): CollectionContent {
+  if (collection.rows.some((existing) => existing.id === row.id)) return collection
+  return { ...collection, rows: collection.rows.toSpliced(at, 0, row) }
+}
+
 export function setCell(
   collection: CollectionContent,
   rowId: string,
