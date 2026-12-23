@@ -105,6 +105,8 @@ export function VaultProvider({
     return () => {
       cancelled = true
     }
+    // `opening` is not read above: a new count is what asks for a new opening.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
   }, [opening])
 
   /*

@@ -142,7 +142,7 @@ function LoadedEditor({
   const [title, setTitle] = useState(doc.title)
   const [shareOpen, setShareOpen] = useState(false)
   // What is shared is what is stored, so the last words go in first.
-  const openShare = useCallback(() => void flush().then(() => setShareOpen(true)), [flush])
+  const openShare = () => void flush().then(() => setShareOpen(true))
 
   /*
    * The same page, written in another window.

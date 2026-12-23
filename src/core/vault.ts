@@ -223,7 +223,7 @@ export class Vault {
     this.#channel =
       typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(`nook.vault.${db.name}`)
     if (this.#channel) {
-      this.#channel.onmessage = () => this.#noticeOthers()
+      this.#channel.addEventListener('message', () => this.#noticeOthers())
       // Node keeps a process alive for an open channel; a browser has no such
       // method, and no such problem.
       ;(this.#channel as { unref?: () => void }).unref?.()
@@ -910,10 +910,7 @@ export class Vault {
    */
   close(): void {
     this.#listeners.clear()
-    if (this.#channel) {
-      this.#channel.onmessage = null
-      this.#channel.close()
-    }
+    this.#channel?.close()
     void Promise.resolve().then(() => {
       this.#queue = this.#queue.then(() => this.#db.close())
     })

@@ -774,16 +774,16 @@ describe('importing what may be damaged or already here', () => {
   })
 })
 
+/** The same notebook, opened twice, and its name to open it again. */
+async function twoWindows(): Promise<{ name: string; one: Vault; two: Vault }> {
+  const name = `nook-vault-windows-${++counter}`
+  return { name, one: await Vault.open(name), two: await Vault.open(name) }
+}
+
 describe('two windows on one notebook', () => {
   const PASSPHRASE = 'a sentence I will remember'
   const FIRST = [{ type: 'paragraph', text: 'written in the first window' }]
   const SECOND = [{ type: 'paragraph', text: 'written in the second window' }]
-
-  /** The same notebook, opened twice, and its name to open it again. */
-  async function twoWindows(): Promise<{ name: string; one: Vault; two: Vault }> {
-    const name = `nook-vault-windows-${++counter}`
-    return { name, one: await Vault.open(name), two: await Vault.open(name) }
-  }
 
   it('keeps the pages created in both', async () => {
     const { name, one, two } = await twoWindows()

@@ -396,17 +396,17 @@ try {
    */
   const pressShortcut = async (letter, { shift = false } = {}) => {
     const modifiers = 4 | (shift ? 8 : 0) // 4 is Meta and 8 is Shift
-    const code = `Key${letter.toUpperCase()}`
+    const keyCode = `Key${letter.toUpperCase()}`
     const vk = letter.toUpperCase().charCodeAt(0)
     await send('Input.dispatchKeyEvent', {
       type: 'keyDown',
       key: shift ? letter.toUpperCase() : letter.toLowerCase(),
-      code,
+      code: keyCode,
       modifiers,
       windowsVirtualKeyCode: vk,
       nativeVirtualKeyCode: vk,
     })
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: letter, code, modifiers })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: letter, code: keyCode, modifiers })
   }
 
   await evaluate(`window.__downloaded = null`)

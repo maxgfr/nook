@@ -113,16 +113,16 @@ describe('keeping a version because someone asked', () => {
   })
 })
 
-describe('what is dropped once the slots are full', () => {
-  const byHand = (count: number) => {
-    let history: Snapshot[] = []
-    for (let index = 0; index < count; index++) {
-      history = snapshotNow(history, [{ text: `mine ${index}` }], at(index)) ?? history
-    }
-    return history
+const byHand = (count: number) => {
+  let history: Snapshot[] = []
+  for (let index = 0; index < count; index++) {
+    history = snapshotNow(history, [{ text: `mine ${index}` }], at(index)) ?? history
   }
-  const chosen = (history: readonly Snapshot[]) => history.filter(({ by }) => by === 'hand')
+  return history
+}
+const chosen = (history: readonly Snapshot[]) => history.filter(({ by }) => by === 'hand')
 
+describe('what is dropped once the slots are full', () => {
   it('drops what the clock filed before what someone kept', () => {
     let history = byHand(3)
     for (let index = 1; index <= HISTORY_LIMIT + 5; index++) {

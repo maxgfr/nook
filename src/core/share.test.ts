@@ -190,9 +190,9 @@ describe('the text that travels', () => {
 
 const at = (iso: string) => new Date(iso)
 
-describe('a share written by somebody else’s program', () => {
-  const packed = (page: unknown) => packShare(page as SharedPage, '')
+const packed = (page: unknown) => packShare(page as SharedPage, '')
 
+describe('a share written by somebody else’s program', () => {
   it.each([
     ['nothing', null],
     ['a title that is not text', { ...PAGE, title: { a: 1 } }],
