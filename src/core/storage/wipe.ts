@@ -16,9 +16,10 @@
  * in one file is deliberate: the difference between them is the whole notebook,
  * and it should be readable in one screen rather than inferred from two names.
  *
- * "Everything" means everything **Nook** owns, and not one byte more. GitHub
- * Pages serves every project of an account from one origin
- * (`maxgfr.github.io/nook/`, `maxgfr.github.io/<other>/`…), and storage
+ * "Everything" means everything **Nook** owns, and not one byte more. The
+ * published site has an origin of its own, but a copy served from a folder does
+ * not: GitHub Pages serves every project of an account from one origin
+ * (`<account>.github.io/nook/`, `<account>.github.io/<other>/`…), and storage
  * belongs to the origin, not the path: the service-worker list, Cache Storage,
  * IndexedDB and both web storages are shared with every other site there.
  * Clearing them wholesale would erase other applications' data. So each step
@@ -114,7 +115,7 @@ export async function clearAppCache(scope: string = ownScope()): Promise<void> {
 const KEY_PREFIX = `${DB_NAME}.`
 
 /**
- * The URL Nook's service worker is registered for (`…/nook/`): the directory of
+ * The URL Nook's service worker is registered for (`https://…/`): the directory of
  * the current document, which is always at the root of the build. Empty outside
  * a browser, which then matches no registration and no Workbox cache.
  */
@@ -130,7 +131,7 @@ export function isOwnDatabase(name: string): boolean {
 
 /**
  * Workbox names its caches after the registration scope
- * (`workbox-precache-v2-https://maxgfr.github.io/nook/`), which is what makes
+ * (`workbox-precache-v2-https://nook.maxgfr.fr/`), which is what makes
  * them recognisable among the other sites' caches; `nook-…` covers anything
  * named by hand.
  */

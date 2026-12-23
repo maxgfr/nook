@@ -20,11 +20,11 @@ import {
 } from './src/core/policy.ts'
 
 /**
- * Sub-path the site is served from. GitHub Pages serves a `nook` repository
- * under `/nook/`. A fork that renames the repository only has this line to
- * change (or the BASE environment variable).
+ * Path the site is served from: the root, on a domain of its own. A fork that
+ * GitHub Pages serves under `/<repository>/` gets that path from the deployment
+ * workflow, through the BASE environment variable.
  */
-const BASE = process.env.BASE ?? '/nook/'
+const BASE = process.env.BASE ?? '/'
 
 /**
  * Content Security Policy.
@@ -235,6 +235,7 @@ export default defineConfig({
         short_name: 'Nook',
         description: 'Local-first note taking. Your data never leaves your machine.',
         lang: 'en',
+        id: BASE,
         start_url: BASE,
         scope: BASE,
         display: 'standalone',
@@ -249,6 +250,10 @@ export default defineConfig({
       workbox: {
         // Everything is precached: the application must start with no network.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // Except the page that copies the notes of the former address: it is not
+        // the application, so it is neither precached nor answered with it.
+        globIgnores: ['move.html'],
+        navigateFallbackDenylist: [/\/move\.html/],
         // No runtime caching: there is nothing to go and fetch.
         runtimeCaching: [],
         navigateFallback: `${BASE}index.html`,

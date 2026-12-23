@@ -182,7 +182,7 @@ function WebEmbedBlock({
            * and lost the whole feature.
            *
            * `strict-origin-when-cross-origin` sends the origin alone —
-           * `https://maxgfr.github.io` — never the path. Which note you are
+           * `https://nook.maxgfr.fr` — never the path. Which note you are
            * reading is in the URL fragment, and a fragment is never sent in a
            * `Referer` at all. So what the provider learns is that somebody on
            * this site opened a player, which is implied by embedding one.

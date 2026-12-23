@@ -5,7 +5,7 @@ import type { DocId } from '../../core/model/types'
  * Navigation by URL fragment.
  *
  * The fragment rather than `history.pushState` because GitHub Pages serves
- * static files: a URL like `/nook/doc/abc` would return a 404 before the
+ * static files: a URL like `/doc/abc` would return a 404 before the
  * application even starts. The fragment stays client-side.
  *
  * It never leaves the machine — a fragment is not sent to the server — but it

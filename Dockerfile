@@ -30,9 +30,8 @@ RUN pnpm install --frozen-lockfile
 
 COPY . .
 
-# GitHub Pages serves the site under `/nook/`; a container serves it at the
-# root. This is the one line that differs, and the application derives
-# everything else from it.
+# Served at the root, like the published site. This is the one line to change to
+# put it behind a path, and the application derives everything else from it.
 ARG BASE=/
 ENV BASE=$BASE
 RUN pnpm build

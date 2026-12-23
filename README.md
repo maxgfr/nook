@@ -3,7 +3,7 @@
   <h1>Nook</h1>
   <p><strong>A notebook that talks to nobody.</strong></p>
   <p>
-    <a href="https://maxgfr.github.io/nook/">Open the app</a> ·
+    <a href="https://nook.maxgfr.fr/">Open the app</a> ·
     <a href="#what-it-does">Features</a> ·
     <a href="#what-nook-protects-and-what-it-does-not">Security</a>
   </p>
@@ -193,9 +193,10 @@ because nothing is sent to anyone.
 **By default the key is stored in the browser, next to the notes.** The notes
 are ciphertext on disk, but whoever can read this browser's storage — a copy
 of your disk, your browser profile or a backup, another program running as
-you, someone using _your_ unlocked session, or any other site served from
-`maxgfr.github.io`, which browsers treat as the same origin — can read the key
-too.
+you, someone using _your_ unlocked session, or any other page of the same
+origin — can read the key too. `nook.maxgfr.fr` serves nothing but Nook. Notes
+left at its first address, `maxgfr.github.io/nook`, stay on an origin shared
+with other sites until you erase them there.
 
 **Turning on a passphrase is what protects the notes at rest.** Everything is
 re-encrypted under a new key, which is then stored only encrypted under a key
@@ -319,8 +320,9 @@ deleting the image.
 2. Settings → Pages → Source: **GitHub Actions**.
 3. Push to `main`.
 
-The sub-path is derived from the repository name, so renaming your fork is
-enough — there is nothing to change in the code.
+The path is read from the repository's Pages settings: `/<repository>/` for a
+fork, the root for one with a domain of its own. There is nothing to change in
+the code.
 
 ## Licence
 

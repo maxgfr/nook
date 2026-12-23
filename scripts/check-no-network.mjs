@@ -104,6 +104,23 @@ const DOCUMENTS = {
 const VARIABLE_DIRECTIVES = ['img-src', 'frame-src']
 
 /**
+ * The one page that is not the application: it copies the notes left at the
+ * former address into this one, when its button is pressed.
+ *
+ * It holds its own small inline script, and in exchange it may do nothing else:
+ * `default-src 'none'` refuses it every request, `connect-src` included. Its
+ * policy is compared whole, so that no directive can be added to it either.
+ */
+const MOVE_PAGE = 'move.html'
+const MOVE_POLICY = {
+  'default-src': "'none'",
+  'script-src': "'unsafe-inline'",
+  'style-src': "'unsafe-inline'",
+  'base-uri': "'none'",
+  'form-action': "'none'",
+}
+
+/**
  * Directives a `<meta>` element cannot deliver.
  *
  * The specification excludes them, and Chrome logs an error and ignores them.
@@ -169,6 +186,12 @@ const ALLOWED = [
  * exceptions to the promise — they are the promise, stated in full.
  */
 const DECLARED_EGRESS = [
+  {
+    file: 'move.html',
+    match: 'https://maxgfr.github.io',
+    egress:
+      'A window on the former address, opened only by the "Copy my data" button. It hands over the notes this browser holds there, from one window to the other: no note is sent to a server, and the page itself cannot make a request.',
+  },
   {
     file: '*',
     match: 'https://www.youtube-nocookie.com',
@@ -358,11 +381,25 @@ function checkDocuments(problems) {
     }
   }
 
+  const movePath = join(DIST, MOVE_PAGE)
+  if (!existsSync(movePath)) {
+    problems.push(`${MOVE_PAGE} is missing from the build`)
+  } else {
+    const policy = policyOf(readFileSync(movePath, 'utf8')) ?? {}
+    for (const directive of new Set([...Object.keys(MOVE_POLICY), ...Object.keys(policy)])) {
+      if (policy[directive] !== MOVE_POLICY[directive]) {
+        problems.push(
+          `${MOVE_PAGE} — ${directive} is "${policy[directive] ?? 'absent'}", expected "${MOVE_POLICY[directive] ?? 'absent'}"`,
+        )
+      }
+    }
+  }
+
   // Every HTML document served must be one we know about. A page that slipped
   // into the build with no policy at all would otherwise go unnoticed.
   for (const file of walk(DIST).filter((f) => f.endsWith('.html'))) {
     const name = relative(DIST, file)
-    if (!(name in DOCUMENTS)) {
+    if (!(name in DOCUMENTS) && name !== MOVE_PAGE) {
       problems.push(`${name} is served but is not one of the documents this guard knows about`)
     }
   }
@@ -391,6 +428,7 @@ if (findings.length === 0 && cspProblems.length === 0) {
     console.log(`✔ ${file} — ${expected.what}`)
   }
   console.log("✔ connect-src 'none' in every document, identical.")
+  console.log(`✔ ${MOVE_PAGE} — default-src 'none': it copies the notes of the former address`)
 
   if (usedEgress.size > 0) {
     console.log(`\n  ${usedEgress.size} declared egress:`)

@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const PORT = 4173
-const BASE = process.env.SMOKE_URL ?? `http://localhost:${PORT}/nook/`
+const BASE = process.env.SMOKE_URL ?? `http://localhost:${PORT}/`
 const DEBUG_PORT = 9333
 
 /**

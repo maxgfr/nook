@@ -11,8 +11,8 @@ services:
   nook:
     build:
       context: .
-      # Served at the root here, rather than the `/nook/` sub-path GitHub Pages
-      # uses. Change it if you put this behind a path of your own.
+      # Served at the root, like the published site. Change it if you put this
+      # behind a path of your own.
       args:
         BASE: /
     ports:

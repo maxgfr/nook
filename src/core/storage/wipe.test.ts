@@ -16,7 +16,7 @@ import { openDatabase, read, write } from './idb'
  * precisely why these tests live alone here.
  */
 
-/** Where Nook is served: one site among many on a shared origin. */
+/** Where Nook was first served, as a fork still is: one site among many on a shared origin. */
 const SCOPE = 'https://maxgfr.github.io/nook/'
 const OTHER_SCOPE = 'https://maxgfr.github.io/another-app/'
 
@@ -119,6 +119,8 @@ describe("recognising Nook's storage among the origin's", () => {
   it('owns the Workbox caches named after its scope, and nook-* caches', () => {
     expect(isOwnCache(`workbox-precache-v2-${SCOPE}`, SCOPE)).toBe(true)
     expect(isOwnCache('nook-assets', SCOPE)).toBe(true)
+    const own = 'https://nook.maxgfr.fr/'
+    expect(isOwnCache(`workbox-precache-v2-${own}`, own)).toBe(true)
     expect(isOwnCache(`workbox-precache-v2-${OTHER_SCOPE}`, SCOPE)).toBe(false)
     expect(isOwnCache('workbox-precache-v2-https://maxgfr.github.io/', SCOPE)).toBe(false)
   })
