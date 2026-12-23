@@ -38,7 +38,7 @@ const BASE =
 const TONES: Record<Tone, string> = {
   neutral: 'bg-transparent text-ink-muted hover:bg-hover hover:text-ink active:bg-active',
   primary: 'bg-accent text-accent-contrast hover:bg-accent-hover',
-  danger: 'bg-danger text-white hover:brightness-110',
+  danger: 'bg-danger text-accent-contrast hover:brightness-110',
 }
 
 const SIZES: Record<Size, string> = {

@@ -240,9 +240,10 @@ function TreeRow({
 
         {/*
 Actions revealed on hover, but always reachable by keyboard:
-            `focus-within` makes them visible as soon as one takes focus. 
+            `focus-within` makes them visible as soon as one takes focus. A
+            finger never hovers, so there they are always shown.
 */}
-        <span className="flex opacity-0 transition-opacity duration-(--nook-dur-fast) group-hover:opacity-100 group-focus-within:opacity-100">
+        <span className="flex opacity-0 transition-opacity duration-(--nook-dur-fast) group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
           <IconButton
             label={`Add a page inside “${doc.title || UNTITLED}”`}
             size="sm"

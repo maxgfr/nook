@@ -38,7 +38,7 @@
    */
   --nook-text: light-dark(oklch(23% 0.012 60), oklch(93% 0.005 80));
   --nook-text-muted: light-dark(oklch(47% 0.011 60), oklch(70% 0.007 80));
-  --nook-text-faint: light-dark(oklch(62% 0.009 60), oklch(56% 0.007 80));
+  --nook-text-faint: light-dark(oklch(52% 0.009 60), oklch(65% 0.007 80));
 
   /*
    * ------------------------------------------------------------------ Accent
@@ -57,7 +57,7 @@
    * from here rather than inventing its own hue.
    */
   --nook-success: light-dark(oklch(52% 0.115 150), oklch(72% 0.11 150));
-  --nook-warning: light-dark(oklch(60% 0.125 75), oklch(78% 0.12 80));
+  --nook-warning: light-dark(oklch(53% 0.115 75), oklch(78% 0.12 80));
   --nook-danger: light-dark(oklch(53% 0.175 27), oklch(69% 0.16 27));
   --nook-danger-soft: light-dark(oklch(95% 0.03 27), oklch(27% 0.06 27));
   --nook-info: light-dark(oklch(55% 0.105 250), oklch(72% 0.1 250));

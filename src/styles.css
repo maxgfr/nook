@@ -137,6 +137,36 @@
   }
 }
 
+/*
+ * Said twice, on purpose, for the fields that turn the outline off: a field in
+ * a box shows the accent on its border, and a file picker drawn as a label
+ * shows on the label that it has the focus.
+ */
+:is(input, select, textarea).border:focus-visible {
+  border-color: var(--nook-accent);
+}
+
+label:has(input[type='file']:focus-visible) {
+  outline: 2px solid var(--nook-accent);
+  outline-offset: 2px;
+}
+
+/*
+ * A phone.
+ *
+ * Safari zooms the page in when a field under 16px takes the focus, and does
+ * not zoom back out. The compact sizes stay for a mouse.
+ */
+@media (pointer: coarse) {
+  :root {
+    --nook-text-base: 1rem;
+  }
+
+  :is(input, select, textarea):is(.text-sm, .text-xs) {
+    font-size: 1rem;
+  }
+}
+
 /**
  * Printing.
  *
