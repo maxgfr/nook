@@ -852,11 +852,7 @@ export class Vault {
       })
     }
 
-    const sealedIndex = await sealJson(
-      nextKey,
-      this.#index as unknown as JsonValue,
-      indexContext(),
-    )
+    const sealedIndex = await sealJson(nextKey, this.#index as unknown as JsonValue, indexContext())
     entries.push({ op: 'put', store: 'index', key: INDEX_KEY, value: sealedIndex })
 
     const meta: VaultMeta = { ...this.#meta, protection }

@@ -126,7 +126,12 @@ describe('what is dropped once the slots are full', () => {
   it('drops what the clock filed before what someone kept', () => {
     let history = byHand(3)
     for (let index = 1; index <= HISTORY_LIMIT + 5; index++) {
-      history = nextHistory(history, [{ text: `auto ${index}` }], at(index * 10), EVERY_FIVE_MINUTES)
+      history = nextHistory(
+        history,
+        [{ text: `auto ${index}` }],
+        at(index * 10),
+        EVERY_FIVE_MINUTES,
+      )
     }
 
     expect(history).toHaveLength(HISTORY_LIMIT)
