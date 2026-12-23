@@ -132,8 +132,12 @@ function LoadedEditor({
   // remounts this with the right seed.
   const [title, setTitle] = useState(doc.title)
   const [shareOpen, setShareOpen] = useState(false)
-  // What is shared is what is stored, so the last words go in first.
-  const openShare = () => void flush().then(() => setShareOpen(true))
+  const [notShared, setNotShared] = useState(false)
+  if (notShared && state === 'saved') setNotShared(false)
+  // What is shared is what is stored, so the last words go in first. If they
+  // cannot, neither can the page: it would leave with what was just removed.
+  const openShare = () =>
+    void draft.onceSaved(() => setShareOpen(true)).then((opened) => setNotShared(!opened))
 
   /*
    * The same page, written in another window.
@@ -253,7 +257,9 @@ function LoadedEditor({
         >
           What you have just written is not saved yet, so keep this window open.{' '}
           {error instanceof Error ? error.message : String(error)} Nook tries again every few
-          seconds.
+          seconds.{' '}
+          {notShared &&
+            'This page was not shared: a copy would hold the text from before your last changes.'}
         </p>
       )}
 
@@ -296,7 +302,7 @@ function LoadedEditor({
           )}
 
           <Backlinks docId={doc.id} onOpen={navigate} />
-          <History docId={doc.id} flush={flush} />
+          <History docId={doc.id} draft={draft} />
         </div>
       </div>
     </div>

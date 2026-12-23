@@ -105,6 +105,25 @@ describe('what is typed outlives the editor', () => {
     expect(drafts.unsaved).toBe(false)
   })
 
+  it('lets a page be shared or restored only with its last words on disk', async () => {
+    const { store, docs } = notebook(page('a'))
+    const drafts = new Drafts()
+    drafts.saveIn(store)
+    const draft = drafts.of('a')
+    draft.hold()
+    const seen: unknown[] = []
+    const next = () => seen.push(docs['a']?.content)
+
+    draft.schedule({ content: [] })
+    store.full = true
+    expect(await draft.onceSaved(next)).toBe(false)
+    expect(seen).toEqual([])
+
+    store.full = false
+    expect(await draft.onceSaved(next)).toBe(true)
+    expect(seen).toEqual([[]])
+  })
+
   it('forgets a page that was deleted, instead of trying forever', async () => {
     const { store, docs } = notebook(page('a'), page('b'))
     const drafts = new Drafts()

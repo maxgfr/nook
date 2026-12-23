@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { DocId, Snapshot } from '../../core/model/types'
 import { useVault, useVaultIndex } from '../app/VaultProvider'
 import { Button } from '../design/Button'
+import type { Draft } from './drafts'
 
 /**
  * Past versions of this page.
@@ -17,11 +18,11 @@ import { Button } from '../design/Button'
  */
 export function History({
   docId,
-  flush,
+  draft,
 }: {
   docId: DocId
-  /** Saves what the editor still holds. */
-  flush: () => Promise<boolean>
+  /** What the editor still holds. */
+  draft: Draft
 }) {
   const vault = useVault()
   const index = useVaultIndex()
@@ -29,6 +30,30 @@ export function History({
   const [snapshots, setSnapshots] = useState<readonly Snapshot[]>([])
   /** The snapshot whose Delete has been pressed once and not yet confirmed. */
   const [pending, setPending] = useState<string | null>(null)
+  /** Why the last version asked for was not put back. */
+  const [refused, setRefused] = useState<string | null>(null)
+
+  const restore = async (at: string) => {
+    setRefused(null)
+    try {
+      // Whatever is still being typed goes in first: it becomes the version this
+      // one replaces, instead of landing on top of it as the page reloads.
+      const restored = await draft.onceSaved(() => vault.restore(docId, at))
+      if (!restored) {
+        setRefused(
+          'This version was not put back: what you last wrote could not be saved, and would have been lost.',
+        )
+        return
+      }
+    } catch (cause) {
+      setRefused(cause instanceof Error ? cause.message : String(cause))
+      return
+    }
+    // Reloading is blunt, and it is honest: the editor holds its own copy of the
+    // document, so replacing the text underneath it would leave the two
+    // disagreeing.
+    globalThis.location.reload()
+  }
 
   const remove = async (at: string) => {
     setPending(null)
@@ -86,6 +111,12 @@ export function History({
         {open ? 'Hide' : 'Show'} snapshots ({snapshots.length})
       </button>
 
+      {refused !== null && (
+        <p role="alert" className="mt-2 text-sm text-danger">
+          {refused}
+        </p>
+      )}
+
       {open && (
         <ul className="mt-2 space-y-px">
           {snapshots.map((snapshot) => (
@@ -113,20 +144,7 @@ export function History({
                 )}
               </span>
               <span className="flex shrink-0 items-center gap-1">
-                <Button
-                  size="sm"
-                  onClick={() =>
-                    // Whatever is still being typed goes in first: it becomes
-                    // the version this one replaces, instead of landing on top
-                    // of it as the page reloads.
-                    void flush()
-                      .then(() => vault.restore(docId, snapshot.at))
-                      // Reloading is blunt, and it is honest: the editor holds
-                      // its own copy of the document, so replacing the text
-                      // underneath it would leave the two disagreeing.
-                      .then(() => globalThis.location.reload())
-                  }
-                >
+                <Button size="sm" onClick={() => void restore(snapshot.at)}>
                   Restore
                 </Button>
 

@@ -99,6 +99,20 @@ export class Draft {
     return this.#queue.flush()
   }
 
+  /**
+   * Runs `next` once everything typed here is on disk, and not otherwise.
+   *
+   * For what acts on the stored page in the name of the one on screen: sharing
+   * would send, and restoring would file, a text that is not the one shown.
+   * Says whether it ran.
+   */
+  async onceSaved(next: () => unknown): Promise<boolean> {
+    // Something typed during the write is not a failure, only one more to do.
+    while (!(await this.flush())) if (this.#status.state === 'error') return false
+    await next()
+    return true
+  }
+
   /** An editor shows this page. Returns what to call when it goes away. */
   hold(): () => void {
     this.#drafts.held(this)
