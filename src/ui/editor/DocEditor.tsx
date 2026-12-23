@@ -19,6 +19,7 @@ import { Icon } from '../design/Icon'
 import { Backlinks } from './Backlinks'
 import { History } from './History'
 import { detectLanguage, looksLikeMarkdown } from '../../core/model/language'
+import { markdownPasteTarget } from './pasteTarget'
 import { CollectionView } from '../collection/CollectionView'
 import { isCollection, type CollectionContent } from '../../core/model/collection'
 import { useNavigate } from '../app/router'
@@ -423,11 +424,15 @@ function RichTextBody({
         const text = clipboard?.getData('text/plain') ?? ''
         if (clipboard?.getData('text/html') || !looksLikeMarkdown(text)) return
 
+        const { block } = editor.getTextCursorPosition()
+        const place = markdownPasteTarget(block)
+        if (place === 'as-text') return
+
         event.preventDefault()
         event.stopPropagation()
         const blocks = editor.tryParseMarkdownToBlocks(text)
-        const { block } = editor.getTextCursorPosition()
-        editor.replaceBlocks([block], blocks)
+        if (place === 'replace') editor.replaceBlocks([block], blocks)
+        else editor.insertBlocks(blocks, block, 'after')
       }}
     >
       <BlockNoteView
