@@ -7,6 +7,17 @@ updates:
       interval: daily
     cooldown:
       default-days: 3
+    groups:
+      # These three only work together: moving one of them puts two editors in the bundle.
+      blocknote:
+        patterns:
+          - '@blocknote/*'
+    ignore:
+      # From 0.53 on the drag handle and the drag preview that blocknote.css adjusts are placed in
+      # another way, 0.57 brings an emoji picker that can fetch from a CDN, and 0.58 renames every
+      # colour variable and drops the hidden previews (showPreview) saved in notes. Move by hand.
+      - dependency-name: '@blocknote/*'
+        versions: ['>=0.53.0']
 
   - package-ecosystem: github-actions
     directory: /
