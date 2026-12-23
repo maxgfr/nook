@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Nook, a private notebook that works without a server</title>
+<meta name="description" content="What you can write and organise in Nook, how your notes are encrypted on your device, how to share a page or make a backup, and the limits of keeping notes local.">
+<link rel="canonical" href="https://nook.maxgfr.fr/about/">
+<link rel="alternate" hreflang="en" href="https://nook.maxgfr.fr/about/">
+<link rel="alternate" hreflang="fr" href="https://nook.maxgfr.fr/about/fr/">
+<link rel="alternate" hreflang="x-default" href="https://nook.maxgfr.fr/about/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Nook">
+<meta property="og:title" content="Nook, a private notebook that works without a server">
+<meta property="og:description" content="What you can write and organise in Nook, how your notes are encrypted on your device, how to share a page or make a backup, and the limits of keeping notes local.">
+<meta property="og:url" content="https://nook.maxgfr.fr/about/">
+<meta property="og:image" content="https://nook.maxgfr.fr/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Nook","url":"https://nook.maxgfr.fr/","description":"What you can write and organise in Nook, how your notes are encrypted on your device, how to share a page or make a backup, and the limits of keeping notes local.","image":"https://nook.maxgfr.fr/og.png","applicationCategory":"ProductivityApplication","operatingSystem":"Any","inLanguage":["en"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"sameAs":"https://github.com/maxgfr/nook","author":{"@type":"Person","name":"Maxime Golfier","url":"https://maxgfr.fr/"}}</script>
+<link rel="icon" href="../favicon.svg">
+<style>
+:root{color-scheme:light dark;--accent:#a8502c;--bg:#fff;--fg:#17181c;--soft:#5a5d66;--line:#e3e4e8}
+@media (prefers-color-scheme:dark){:root{--accent:color-mix(in oklab,#a8502c 45%,#fff);--bg:#121317;--fg:#eceded;--soft:#a5a8b1;--line:#2b2d34}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:1.0625rem/1.6 system-ui,sans-serif}
+main,header,footer{max-width:42rem;margin:0 auto;padding:0 1.25rem}header{display:flex;align-items:center;gap:.75rem;padding-top:2rem}
+header img{width:2.5rem;height:2.5rem;border-radius:.5rem}header a.name{color:inherit;font-weight:600;text-decoration:none}header a.lang{margin-left:auto}
+h1{font-size:clamp(1.75rem,1.3rem + 2vw,2.5rem);line-height:1.15;letter-spacing:-.02em;margin:2.5rem 0 1rem;text-wrap:balance}
+h2{font-size:1.25rem;line-height:1.3;margin:2.5rem 0 .5rem}h3{font-size:1.0625rem;margin:1.25rem 0 .25rem}p{margin:.5rem 0;text-wrap:pretty}ul{padding-left:1.25rem}li{margin:.25rem 0}
+a{color:var(--accent);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:.25rem}
+a.open{display:inline-block;margin:1.25rem 0;padding:.75rem 1.25rem;border-radius:.625rem;background:var(--accent);color:var(--bg);font-weight:600;text-decoration:none}
+footer{margin-top:3rem;padding-top:1.25rem;padding-bottom:3rem;border-top:1px solid var(--line);color:var(--soft)}
+</style>
+</head>
+<body>
+<header><img src="../favicon.svg" alt="" width="40" height="40"><a class="name" href="../">Nook</a><a class="lang" hreflang="fr" lang="fr" href="fr/">En français</a></header>
+<main>
+<h1>A notebook that stays on your machine</h1>
+<p>Nook is a notes app that runs in the browser and sends nothing out. You write pages, nest them, link them together and find them again. There is no account and no synchronisation, and your notes are encrypted before they are saved on your device.</p>
+<p>It is meant for a private journal, work notes that must not leave your computer, or a personal reference that you want to open on a plane.</p>
+<p><a class="open" href="../">Open Nook</a></p>
+<h2>Writing and finding</h2>
+<p>The editor works in blocks: headings, lists, checkboxes, tables, code, pictures. Typing a slash opens a menu. There is no save button, because your text is saved shortly after you stop typing.</p>
+<p>Pages can contain other pages, as deep as you like. Write a page title between double square brackets to link to it, and each page lists the ones that point to it. Tags, a search in the full text and a map of all your pages help you find things again.</p>
+<h2>Lists that are more than text</h2>
+<p>A database is a page made of rows, with typed columns: text, number, choice, date, checkbox or link. You can look at the same rows as a table, a board or a calendar. That is enough for a reading list, a budget or a small project.</p>
+<h2>How your notes are protected</h2>
+<p>The page carries a browser rule that refuses every outgoing request. Two settings, both off at first, let a page show pictures or videos hosted elsewhere, and each one explains what the other site would learn.</p>
+<p>Notes are always encrypted on disk. At first the key is kept in the browser next to them, which does not stop somebody who can use your session. Set a passphrase to close that gap: the notes then open only with it, and Nook locks itself after fifteen minutes without activity.</p>
+<h2>Backups and sharing</h2>
+<p>Your browser holds the only copy, so make one of your own. The export puts every page in a readable JSON file, and a single page can be saved as Markdown. Each page also keeps up to twenty past versions.</p>
+<p>To give a page to somebody, Nook makes a copy as a link or a file, which you can protect with a passphrase. Since it is a copy, you cannot take it back or update it later.</p>
+<h2>Limits</h2>
+<ul>
+<li>Notes do not follow you to another device by themselves. You export on one and import on the other.</li>
+<li>Two people cannot edit the same page together.</li>
+<li>A lost passphrase cannot be recovered by anyone.</li>
+<li>Clearing the site’s data in your browser erases the notebook.</li>
+<li>The interface is in English only.</li>
+</ul>
+<h2>Questions</h2>
+<h3>Does it work offline?</h3>
+<p>Yes. After the first visit the whole app is on your device, and you can install it from the browser.</p>
+<h3>How do I know that nothing is sent?</h3>
+<p>The rule that blocks requests is written in the page and applied by the browser. You can watch the network tab of its developer tools while you write. The code is public.</p>
+<h3>Can I run my own copy?</h3>
+<p>Yes, with Docker or on GitHub Pages. The project is under the MIT licence.</p>
+<h3>Can I import notes from another app?</h3>
+<p>Nook imports its own exports and shared pages. It does not convert files from other notes apps, but you can paste text into a page.</p>
+</main>
+<footer>
+<p><a href="https://github.com/maxgfr/nook">Source code on GitHub</a>. Made by <a href="https://maxgfr.fr/">Maxime Golfier</a>.</p>
+<p>Other apps: <a href="https://kanbo.maxgfr.fr/">Kanbo</a>, <a href="https://today.maxgfr.fr/">Today</a>, <a href="https://sealoffice.maxgfr.fr/">sealoffice</a>.</p>
+</footer>
+</body>
+</html>

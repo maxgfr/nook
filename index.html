@@ -5,17 +5,65 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#0b0c0e" />
-    <meta
-      name="description"
-      content="Nook — local-first note taking. Your data stays encrypted on your machine."
-    />
-    <meta name="robots" content="noindex" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
-    <title>Nook</title>
+    <title>Nook: encrypted notes in your browser, offline, no account</title>
+    <meta
+      name="description"
+      content="A notebook with nested pages, links between notes, boards and calendars. Everything is encrypted on your device, and by default the page cannot contact any server."
+    />
+    <link rel="canonical" href="https://nook.maxgfr.fr/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Nook" />
+    <meta
+      property="og:title"
+      content="Nook: encrypted notes in your browser, offline, no account"
+    />
+    <meta
+      property="og:description"
+      content="A notebook with nested pages, links between notes, boards and calendars. Everything is encrypted on your device, and by default the page cannot contact any server."
+    />
+    <meta property="og:url" content="https://nook.maxgfr.fr/" />
+    <meta property="og:image" content="https://nook.maxgfr.fr/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Nook",
+        "url": "https://nook.maxgfr.fr/",
+        "description": "A notebook with nested pages, links between notes, boards and calendars. Everything is encrypted on your device, and by default the page cannot contact any server.",
+        "image": "https://nook.maxgfr.fr/og.png",
+        "applicationCategory": "ProductivityApplication",
+        "operatingSystem": "Any",
+        "inLanguage": ["en"],
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "EUR"
+        },
+        "sameAs": "https://github.com/maxgfr/nook",
+        "author": {
+          "@type": "Person",
+          "name": "Maxime Golfier",
+          "url": "https://maxgfr.fr/"
+        }
+      }
+    </script>
   </head>
   <body class="h-full">
     <div id="root" class="h-full"></div>
+    <noscript>
+      <h1>Nook: an encrypted notebook in your browser</h1>
+      <p>
+        Pages, links, boards and calendars, encrypted on your device. Nook sends nothing out. It
+        needs JavaScript. <a href="./about/">Read how it works</a>.
+      </p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -556,6 +556,11 @@ function VersionSection() {
         note is involved: it learns that you opened Nook, which serving you the page had already
         told it.
       </p>
+      <p className="mt-2 text-xs">
+        <a href="./about/" target="_blank" rel="noopener" className="underline hover:text-ink">
+          What Nook does, and its limits
+        </a>
+      </p>
     </Section>
   )
 }

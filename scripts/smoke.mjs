@@ -199,7 +199,7 @@ try {
   }
 
   await goto(BASE)
-  check('the page loads', (await evaluate('document.title')) === 'Nook')
+  check('the page loads', (await evaluate('document.title')).startsWith('Nook: '))
   check(
     'the empty state greets the user',
     await evaluate(`document.body.innerText.includes('No page open')`),

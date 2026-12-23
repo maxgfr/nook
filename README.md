@@ -116,9 +116,10 @@ memory therefore cannot open `img-src`. So the build emits **two documents**:
 | `index.html`    | refused               | refused              |
 | `open-web.html` | allowed               | YouTube, Vimeo       |
 
-They are generated from the same bytes and differ in exactly those two
-directives — [the guard][g] fails the build if anything else differs, or if
-`connect-src 'none'` is not identical in both. Turning a switch on moves you to
+They are generated from the same bytes and their policies differ in exactly those
+two directives — [the guard][g] fails the build if anything else differs, or if
+`connect-src 'none'` is not identical in both. The second one also asks search
+engines to leave it out, so that they know one address for Nook. Turning a switch on moves you to
 the second document, and the application closes back, at boot, whichever half
 you did **not** ask for. The address bar therefore always says which promise is
 in force, and once closed a door cannot be reopened for the life of the page.

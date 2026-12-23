@@ -91,11 +91,13 @@ const SHARED_DIRECTIVES = {
 const DOCUMENTS = {
   'index.html': {
     what: 'the default: nothing is fetched from anywhere',
+    noindex: false,
     'img-src': "'self' data: blob:",
     'frame-src': "'none'",
   },
   'open-web.html': {
     what: 'reached only by turning on a setting that says what it costs',
+    noindex: true,
     'img-src': "'self' data: blob: https:",
     'frame-src': 'https://www.youtube-nocookie.com https://player.vimeo.com',
   },
@@ -119,6 +121,31 @@ const MOVE_POLICY = {
   'base-uri': "'none'",
   'form-action': "'none'",
 }
+
+/**
+ * The pages that describe Nook to people and search engines. Text and one icon:
+ * no script at all, no request elsewhere. Compared whole, like the one above.
+ */
+const ABOUT_PAGES = ['about/index.html', 'about/fr/index.html']
+const ABOUT_POLICY = {
+  'default-src': "'none'",
+  'img-src': "'self'",
+  'style-src': "'unsafe-inline'",
+  'base-uri': "'none'",
+  'form-action': "'none'",
+}
+
+/** Every page that is not the application, with the whole of its policy. */
+const STANDALONE_PAGES = {
+  [MOVE_PAGE]: MOVE_POLICY,
+  ...Object.fromEntries(ABOUT_PAGES.map((page) => [page, ABOUT_POLICY])),
+}
+
+/** Structured data for search engines: read by them, never executed by a browser. */
+const STRUCTURED_DATA = /<script type="application\/ld\+json">[^<]*<\/script>/
+
+/** What keeps a document out of search results. */
+const NOINDEX = '<meta name="robots" content="noindex" />'
 
 /**
  * Directives a `<meta>` element cannot deliver.
@@ -171,6 +198,32 @@ const ALLOWED = [
     reason:
       'Alternations inside TextMate regex patterns, listing PHP database function names (mysqli_fetch_*, oci_fetch_*, imap_fetch*). Grammar data for the syntax highlighter, never executed as code.',
   },
+  {
+    file: '*.html',
+    match: 'https://nook.maxgfr.fr/',
+    reason:
+      "The site's own address, in the canonical, preview and structured data tags. Search engines read them; the browser requests none of them.",
+  },
+  {
+    file: '*.html',
+    match: 'https://schema.org',
+    reason: 'The name of the vocabulary used by the structured data, never requested.',
+  },
+  {
+    file: '*.html',
+    match: 'https://github.com/maxgfr/nook',
+    reason: 'The source code, named in the structured data and linked from the about pages.',
+  },
+  {
+    file: '*.html',
+    match: 'https://maxgfr.fr/',
+    reason: 'The author, named in the structured data and linked from the about pages.',
+  },
+  ...['kanbo', 'today', 'sealoffice'].map((name) => ({
+    file: 'about/*.html',
+    match: `https://${name}.maxgfr.fr/`,
+    reason: 'A link to another app on the about pages: it opens when somebody clicks it.',
+  })),
   {
     file: 'sw.js',
     match: 'importScripts(',
@@ -360,8 +413,16 @@ function checkDocuments(problems) {
 
     // An inline script would be blocked by `script-src 'self'` anyway, but
     // better to say it here than to discover it on a blank page in production.
-    if (/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?\S[\s\S]*?<\/script>/i.test(html)) {
+    // Structured data is not a script: nothing runs it.
+    const code = html.replace(STRUCTURED_DATA, '')
+    if (/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?\S[\s\S]*?<\/script>/i.test(code)) {
       problems.push(`${file} contains an inline script, which the CSP will block`)
+    }
+
+    if (html.includes(NOINDEX) !== expected.noindex) {
+      problems.push(
+        `${file} — ${expected.noindex ? 'must ask' : 'must not ask'} search engines to leave it out`,
+      )
     }
   }
 
@@ -381,15 +442,17 @@ function checkDocuments(problems) {
     }
   }
 
-  const movePath = join(DIST, MOVE_PAGE)
-  if (!existsSync(movePath)) {
-    problems.push(`${MOVE_PAGE} is missing from the build`)
-  } else {
-    const policy = policyOf(readFileSync(movePath, 'utf8')) ?? {}
-    for (const directive of new Set([...Object.keys(MOVE_POLICY), ...Object.keys(policy)])) {
-      if (policy[directive] !== MOVE_POLICY[directive]) {
+  for (const [page, expected] of Object.entries(STANDALONE_PAGES)) {
+    const path = join(DIST, page)
+    if (!existsSync(path)) {
+      problems.push(`${page} is missing from the build`)
+      continue
+    }
+    const policy = policyOf(readFileSync(path, 'utf8')) ?? {}
+    for (const directive of new Set([...Object.keys(expected), ...Object.keys(policy)])) {
+      if (policy[directive] !== expected[directive]) {
         problems.push(
-          `${MOVE_PAGE} — ${directive} is "${policy[directive] ?? 'absent'}", expected "${MOVE_POLICY[directive] ?? 'absent'}"`,
+          `${page} — ${directive} is "${policy[directive] ?? 'absent'}", expected "${expected[directive] ?? 'absent'}"`,
         )
       }
     }
@@ -399,7 +462,7 @@ function checkDocuments(problems) {
   // into the build with no policy at all would otherwise go unnoticed.
   for (const file of walk(DIST).filter((f) => f.endsWith('.html'))) {
     const name = relative(DIST, file)
-    if (!(name in DOCUMENTS) && name !== MOVE_PAGE) {
+    if (!(name in DOCUMENTS) && !(name in STANDALONE_PAGES)) {
       problems.push(`${name} is served but is not one of the documents this guard knows about`)
     }
   }
@@ -429,6 +492,7 @@ if (findings.length === 0 && cspProblems.length === 0) {
   }
   console.log("✔ connect-src 'none' in every document, identical.")
   console.log(`✔ ${MOVE_PAGE} — default-src 'none': it copies the notes of the former address`)
+  console.log(`✔ ${ABOUT_PAGES.join(', ')} — default-src 'none', and no script`)
 
   if (usedEgress.size > 0) {
     console.log(`\n  ${usedEgress.size} declared egress:`)

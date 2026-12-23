@@ -77,10 +77,13 @@ const OPEN_CSP = policy(OPEN_IMG, OPEN_FRAME)
  * Going through a placeholder rather than emitting two documents separately is
  * what makes the guarantee cheap to state and impossible to lose: both files
  * come from the same bytes, so they are identical everywhere except inside this
- * one attribute. Two policies assembled independently would drift the first
+ * one attribute (and `NOINDEX`, below). Two policies assembled independently would drift the first
  * time someone edited one of them.
  */
 const CSP_PLACEHOLDER = '__NOOK_CSP__'
+
+/** Search engines get one address for the application: the strict document. */
+const NOINDEX = '<meta name="robots" content="noindex" />'
 
 /**
  * The two documents.
@@ -138,7 +141,10 @@ function contentSecurityPolicy(): Plugin {
       }
 
       writeFileSync(join(outDir, STRICT_DOCUMENT), template.replace(CSP_PLACEHOLDER, STRICT_CSP))
-      writeFileSync(join(outDir, OPEN_DOCUMENT), template.replace(CSP_PLACEHOLDER, OPEN_CSP))
+      writeFileSync(
+        join(outDir, OPEN_DOCUMENT),
+        template.replace(CSP_PLACEHOLDER, OPEN_CSP).replace('</head>', `  ${NOINDEX}\n  </head>`),
+      )
     },
   }
 }
@@ -250,10 +256,15 @@ export default defineConfig({
       workbox: {
         // Everything is precached: the application must start with no network.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-        // Except the page that copies the notes of the former address: it is not
-        // the application, so it is neither precached nor answered with it.
-        globIgnores: ['move.html'],
-        navigateFallbackDenylist: [/\/move\.html/],
+        // Except the page that copies the notes of the former address, and what
+        // search engines read: they are not the application, so they are neither
+        // precached nor answered with it.
+        globIgnores: ['move.html', 'about/**', 'og.png'],
+        navigateFallbackDenylist: [
+          /\/move\.html/,
+          /\/about(\/|$)/,
+          /\/(robots\.txt|sitemap\.xml|og\.png)$/,
+        ],
         // No runtime caching: there is nothing to go and fetch.
         runtimeCaching: [],
         navigateFallback: `${BASE}index.html`,
