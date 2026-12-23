@@ -1213,13 +1213,12 @@ try {
 
   await goto(databaseLink)
   await clickButton('Read it')
-  await sleep(2500)
+  // The table is loaded on demand, which takes a slow machine a while.
+  const rowsShown = `document.body.innerText.includes('Buy bread')`
+  for (let i = 0; i < 80 && !(await evaluate(rowsShown)); i++) await sleep(250)
   check(
     'a shared database shows its rows, and nothing to change them with',
-    await evaluate(
-      `document.body.innerText.includes('Buy bread') &&
-       !document.querySelector('table input, table select')`,
-    ),
+    await evaluate(`${rowsShown} && !document.querySelector('table input, table select')`),
   )
 
   // --- The policy, and the two documents it lives in ---------------------
