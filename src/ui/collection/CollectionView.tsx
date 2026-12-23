@@ -103,7 +103,13 @@ export function CollectionView({
       )}
 
       {view.kind === 'table' && (
-        <TableView collection={collection} view={view} onEdit={edit} onRemove={remove} onChange={onChange} />
+        <TableView
+          collection={collection}
+          view={view}
+          onEdit={edit}
+          onRemove={remove}
+          onChange={onChange}
+        />
       )}
       {view.kind === 'board' && <BoardView collection={collection} view={view} onEdit={edit} />}
       {view.kind === 'calendar' && <CalendarView collection={collection} view={view} />}
@@ -234,11 +240,7 @@ function TableView({
               ))}
               <td className="border-b border-line px-1 text-right">
                 <span className="opacity-0 transition-opacity duration-(--nook-dur-fast) group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
-                  <IconButton
-                    label="Delete row"
-                    size="sm"
-                    onClick={() => onRemove(row)}
-                  >
+                  <IconButton label="Delete row" size="sm" onClick={() => onRemove(row)}>
                     <Icon name="trash" className="size-3.5" />
                   </IconButton>
                 </span>
@@ -336,11 +338,7 @@ function DeleteColumn({ name, onDelete }: { name: string; onDelete: () => void }
   }
   return (
     <span className="opacity-0 transition-opacity duration-(--nook-dur-fast) group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
-      <IconButton
-        label={`Delete the column “${name}”`}
-        size="sm"
-        onClick={() => setAsking(true)}
-      >
+      <IconButton label={`Delete the column “${name}”`} size="sm" onClick={() => setAsking(true)}>
         <Icon name="trash" className="size-3.5" />
       </IconButton>
     </span>
@@ -479,7 +477,7 @@ function CalendarView({ collection, view }: { collection: CollectionContent; vie
           <Icon name="chevron" className="size-3.5" />
         </IconButton>
         <h3 aria-live="polite" className="text-xs font-medium text-ink-faint">
-        {/* Formatted in English rather than the browser's locale: the weekday
+          {/* Formatted in English rather than the browser's locale: the weekday
             headers below are English, and one calendar showing "août 2026"
             above "Mon Tue Wed" reads as unfinished. The dates themselves stay
             as the user stored them. */}

@@ -57,10 +57,9 @@ export class StorageError extends Error {
 /** A full device is the one failure a person can do something about. */
 function failure(what: string, cause: unknown): StorageError {
   const full = (cause as { name?: unknown } | null)?.name === 'QuotaExceededError'
-  return new StorageError(
-    full ? 'There is no room left on this device. Free some space.' : what,
-    { cause },
-  )
+  return new StorageError(full ? 'There is no room left on this device. Free some space.' : what, {
+    cause,
+  })
 }
 
 function promisify<T>(req: IDBRequest<T>, what: string): Promise<T> {

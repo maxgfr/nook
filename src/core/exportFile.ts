@@ -104,7 +104,9 @@ function rooted(docs: ReadonlyMap<string, Doc>): Doc[] {
     let above = doc.parentId
     while (above !== null && !seen.has(above) && docs.has(above)) {
       seen.add(above)
-      above = parents.has(above) ? (parents.get(above) ?? null) : (docs.get(above)?.parentId ?? null)
+      above = parents.has(above)
+        ? (parents.get(above) ?? null)
+        : (docs.get(above)?.parentId ?? null)
     }
     const lost = doc.parentId !== null && !docs.has(doc.parentId)
     parents.set(doc.id, lost || above === doc.id ? null : doc.parentId)

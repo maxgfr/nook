@@ -74,11 +74,7 @@ export function SettingsDialog({
   const exportAll = () =>
     run('export', async () => {
       const data = await vault.exportAll()
-      download(
-        `nook-${data.exportedAt.slice(0, 10)}.json`,
-        exportParts(data),
-        'application/json',
-      )
+      download(`nook-${data.exportedAt.slice(0, 10)}.json`, exportParts(data), 'application/json')
       setExported(true)
       return `${data.docs.length} page(s) exported.`
     })
