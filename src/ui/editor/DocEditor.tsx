@@ -17,6 +17,7 @@ import { useAutosave, type SaveState } from './useAutosave'
 import { Button, IconButton } from '../design/Button'
 import { Icon } from '../design/Icon'
 import { Backlinks } from './Backlinks'
+import { firstFocus } from './firstFocus'
 import { History } from './History'
 import { detectLanguage, looksLikeMarkdown } from '../../core/model/language'
 import { markdownPasteTarget } from './pasteTarget'
@@ -179,6 +180,20 @@ function LoadedEditor({
     exportMarkdown.current = run
   }, [])
 
+  const writeText = useRef<(() => void) | null>(null)
+  const registerFocus = useCallback((focus: () => void) => {
+    writeText.current = focus
+  }, [])
+
+  const titleField = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    // Once per page opened: `LoadedEditor` is rebuilt for each. The text runs
+    // after the body's own effects, which have registered its caret by then.
+    const target = firstFocus(doc)
+    if (target === 'title') titleField.current?.focus()
+    if (target === 'text') writeText.current?.()
+  }, [doc])
+
   /*
    * The three things you do to a page, on the keyboard.
    *
@@ -271,10 +286,19 @@ function LoadedEditor({
             what every editor gives you, and it fixes this as a side effect. */}
         <div className="mx-auto w-full max-w-(--nook-measure) px-4 pt-8 pb-[60vh] md:px-6 md:pt-10">
           <input
+            ref={titleField}
             value={title}
             onChange={(event) => {
               setTitle(event.target.value)
               draft.schedule({ title: event.target.value })
+            }}
+            // Enter goes on to the text, as the end of a line does everywhere
+            // else. Not while an input method is still composing a word.
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing || !writeText.current)
+                return
+              event.preventDefault()
+              writeText.current()
             }}
             placeholder={UNTITLED}
             aria-label="Page title"
@@ -297,6 +321,7 @@ function LoadedEditor({
                 title={title}
                 onChange={(content) => draft.schedule({ content })}
                 registerExport={registerExport}
+                registerFocus={registerFocus}
               />
             </EmbedChain>
           )}
@@ -353,6 +378,7 @@ function RichTextBody({
   title,
   onChange,
   registerExport,
+  registerFocus,
 }: {
   docId: DocId
   content: JsonValue
@@ -360,6 +386,8 @@ function RichTextBody({
   onChange: (content: JsonValue) => void
   /** Hands the header a way to export what this editor is holding. */
   registerExport: (run: () => void) => void
+  /** Hands the title a way to put the caret at the start of the text. */
+  registerFocus: (focus: () => void) => void
 }) {
   const vault = useVault()
   const editorHost = useRef<HTMLDivElement>(null)
@@ -401,6 +429,14 @@ function RichTextBody({
   useEffect(() => {
     registerExport(() => downloadMarkdown(title, editor.blocksToMarkdownLossy()))
   }, [registerExport, title, editor])
+
+  useEffect(() => {
+    registerFocus(() => {
+      const first = editor.document[0]
+      if (first) editor.setTextCursorPosition(first.id, 'start')
+      editor.focus()
+    })
+  }, [registerFocus, editor])
 
   return (
     <div

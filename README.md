@@ -61,7 +61,8 @@ a different section, and it says so.
 ## What it does
 
 - **Write.** A block editor with a slash menu, drag handles, headings, lists,
-  checkboxes, code and tables. There is no Save button; edits are written after
+  checkboxes, code and tables. A new page waits for its title, and Enter goes on
+  to the text. There is no Save button; edits are written after
   a pause in typing, when the tab goes to the background, and when you leave the
   page. The same notebook can be open in several windows: what one writes, the
   others show. Opening Nook puts you back in the page you last wrote in.

@@ -219,12 +219,17 @@ try {
     (await evaluate('location.hash')).startsWith('#/doc/'),
   )
 
+  // The first words typed in a new page belong to it, without a click.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  check(
+    'a new page waits for its title',
+    await evaluate(`document.activeElement?.getAttribute('aria-label') === 'Page title'`),
+  )
+
   // Typed key by key rather than assigned. Setting `.value` directly would
   // bypass the very defect worth catching: a controlled input bound to a value
   // that only changes after the debounced save rewrites the old text after
   // every keystroke, so the field looks frozen.
-  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
-  await evaluate(`document.querySelector('input[aria-label="Page title"]').focus()`)
   await send('Input.insertText', { text: 'Recipe note' })
   await sleep(400)
   check(
