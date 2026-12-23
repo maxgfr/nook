@@ -675,3 +675,122 @@ describe('writes during a change of protection', () => {
     expect(await reopenedContent(name, id)).toEqual(EDITED)
   }, 30_000)
 })
+
+describe('two windows on one notebook', () => {
+  const PASSPHRASE = 'a sentence I will remember'
+  const FIRST = [{ type: 'paragraph', text: 'written in the first window' }]
+  const SECOND = [{ type: 'paragraph', text: 'written in the second window' }]
+
+  /** The same notebook, opened twice, and its name to open it again. */
+  async function twoWindows(): Promise<{ name: string; one: Vault; two: Vault }> {
+    const name = `nook-vault-windows-${++counter}`
+    return { name, one: await Vault.open(name), two: await Vault.open(name) }
+  }
+
+  it('keeps the pages created in both', async () => {
+    const { name, one, two } = await twoWindows()
+
+    const a = await one.createDoc({ title: 'From the first' })
+    const b = await two.createDoc({ title: 'From the second' })
+    one.close()
+    two.close()
+
+    const reopened = await Vault.open(name)
+    expect(Object.keys(reopened.index.docs).toSorted()).toEqual([a.id, b.id].toSorted())
+  })
+
+  it('does not bring back a page deleted in the other one', async () => {
+    const { name, one, two } = await twoWindows()
+    const kept = await one.createDoc({ title: 'Kept' })
+    const gone = await one.createDoc({ title: 'Deleted elsewhere' })
+
+    await two.deleteDoc(gone.id)
+    await one.saveDoc(kept.id, { title: 'Renamed' })
+
+    const reopened = await Vault.open(name)
+    expect(Object.values(reopened.index.docs).map((doc) => doc.title)).toEqual(['Renamed'])
+  })
+
+  it('shows in one what was written in the other, without being asked', async () => {
+    const { one, two } = await twoWindows()
+
+    const seen = new Promise<void>((resolve) => {
+      const stop = two.subscribe(() => {
+        stop()
+        resolve()
+      })
+    })
+    const { id } = await one.createDoc({ title: 'Appears next door' })
+    await seen
+
+    expect(two.index.docs[id]?.title).toBe('Appears next door')
+  })
+
+  it('keeps the text a save replaces when that text came from the other one', async () => {
+    const { one, two } = await twoWindows()
+    const { id } = await one.createDoc()
+    // The first edit of a page always files a snapshot; from here on, the
+    // hour-long interval would swallow anything that is not forced.
+    await one.saveDoc(id, { content: [{ type: 'paragraph', text: 'start' }] })
+    const base = (await two.readDoc(id)).content
+
+    await one.saveDoc(id, { content: FIRST }, { base })
+    await two.saveDoc(id, { content: SECOND }, { base })
+
+    expect((await one.readDoc(id)).content).toEqual(SECOND)
+    expect((await one.history(id)).map((snapshot) => snapshot.content)).toContainEqual(FIRST)
+  })
+
+  it('never writes with a key the other one has replaced', async () => {
+    const { name, one, two } = await twoWindows()
+    const { id } = await one.createDoc()
+    await one.saveDoc(id, { content: FIRST })
+
+    await one.enablePassphrase(PASSPHRASE)
+    await expect(two.saveDoc(id, { content: SECOND })).rejects.toThrow(/passphrase/)
+    expect(two.superseded).toBe(true)
+
+    const reopened = await Vault.unlock(PASSPHRASE, name)
+    expect((await reopened.readDoc(id)).content).toEqual(FIRST)
+  }, 30_000)
+
+  it('follows the other one back to a vault without a passphrase', async () => {
+    const { name, one } = await twoWindows()
+    const { id } = await one.createDoc()
+    await one.enablePassphrase(PASSPHRASE)
+    const two = await Vault.unlock(PASSPHRASE, name)
+
+    await one.disablePassphrase()
+    await two.saveDoc(id, { content: SECOND })
+
+    const reopened = await Vault.open(name)
+    expect((await reopened.readDoc(id)).content).toEqual(SECOND)
+  }, 30_000)
+
+  it('creates one vault when both start on an empty device', async () => {
+    const name = `nook-vault-first-${++counter}`
+    const [one, two] = await Promise.all([Vault.open(name), Vault.open(name)])
+
+    const a = await one.createDoc()
+    const b = await two.createDoc()
+
+    expect((await one.readDoc(b.id)).id).toBe(b.id)
+    expect((await two.readDoc(a.id)).id).toBe(a.id)
+  })
+})
+
+describe('closing a vault', () => {
+  it('lets a save asked for in the same breath reach the disk', async () => {
+    const name = `nook-vault-closing-${++counter}`
+    const vault = await Vault.open(name)
+    const { id } = await vault.createDoc()
+
+    // What locking does: the vault is closed, and the editor that disappears
+    // with it hands over its last sentence.
+    vault.close()
+    await vault.saveDoc(id, { content: SURVIVING_CONTENT })
+
+    const reopened = await Vault.open(name)
+    expect((await reopened.readDoc(id)).content).toEqual(SURVIVING_CONTENT)
+  })
+})

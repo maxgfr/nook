@@ -15,6 +15,10 @@
  * 2. **The index lives in memory, decrypted once.** The sidebar, the command
  *    palette and the breadcrumbs therefore never have to decrypt a document
  *    in order to render.
+ *
+ * Several windows may have the same notebook open. Each holds its own copy of
+ * the index, so every operation takes a lock shared by all of them and first
+ * adopts whatever another window has written — see `#serialised`.
  */
 
 import { openJson, sealJson, type Envelope } from './crypto/envelope'
@@ -39,6 +43,7 @@ import {
   writeBatch,
   type BatchEntry,
 } from './storage/idb'
+import { withVaultLock } from './storage/lock'
 import { surveyStorage, wipeEverything, type StorageSurvey } from './storage/wipe'
 import { fromBase64, toBase64 } from './base64'
 import { referencedBlobIds } from './model/blobs'
@@ -106,6 +111,17 @@ export type VaultExport = {
  */
 export type ImportMode = 'replace' | 'merge'
 
+export type SaveOptions = {
+  readonly snapshot?: SnapshotMode
+  readonly intervalMs?: number
+  /**
+   * The content this edit started from. When the stored page no longer holds
+   * it, another window has written in between, and what is about to be replaced
+   * is kept as a snapshot whatever the automatic rule says.
+   */
+  readonly base?: JsonValue
+}
+
 /**
  * What may actually be sitting on disk. A vault created before schema 2 has no
  * facets; `Vault.open` upgrades it by reading every document once.
@@ -131,6 +147,20 @@ function upgraded(stored: StoredIndex): VaultIndex {
     facets: stored.schema === 2 ? stored.facets : {},
     positions: {},
   }
+}
+
+/**
+ * This window can no longer read the notebook: another one erased it, or put it
+ * behind a different passphrase. Only opening it again helps.
+ */
+export class SupersededVaultError extends Error {
+  override readonly name = 'SupersededVaultError'
+}
+
+function sameBytes(a: Uint8Array | undefined, b: Uint8Array | undefined): boolean {
+  if (!a || !b || a.length !== b.length) return false
+  for (let at = 0; at < a.length; at++) if (a[at] !== b[at]) return false
+  return true
 }
 
 function contextFor(store: string, key: string): string {
@@ -165,12 +195,38 @@ export class Vault {
   #queue: Promise<void> = Promise.resolve()
   /** Keys whose bytes have been zeroed. Using one is a bug, and fails loudly. */
   readonly #retired = new WeakSet<MasterKey>()
+  /**
+   * The index envelope this window last read or wrote. Its nonce is random, so
+   * comparing the bytes says whether another window has written since, without
+   * decrypting anything.
+   */
+  #seen: Uint8Array | undefined
+  #superseded = false
+  /** Erased from this very window, which knows and shows what remains. */
+  #erased = false
+  /** Tells the other windows to look again. Absent where unsupported. */
+  readonly #channel: BroadcastChannel | null
 
-  private constructor(db: IDBDatabase, key: MasterKey, meta: VaultMeta, index: VaultIndex) {
+  private constructor(
+    db: IDBDatabase,
+    key: MasterKey,
+    meta: VaultMeta,
+    index: VaultIndex,
+    seen: Uint8Array | undefined,
+  ) {
     this.#db = db
     this.#key = key
     this.#meta = meta
     this.#index = index
+    this.#seen = seen
+    this.#channel =
+      typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(`nook.vault.${db.name}`)
+    if (this.#channel) {
+      this.#channel.onmessage = () => this.#noticeOthers()
+      // Node keeps a process alive for an open channel; a browser has no such
+      // method, and no such problem.
+      ;(this.#channel as { unref?: () => void }).unref?.()
+    }
   }
 
   /**
@@ -190,9 +246,15 @@ export class Vault {
   }
 
   static async unlock(passphrase: string, databaseName?: string): Promise<Vault> {
-    const db = await openDatabase(databaseName)
-    const key = await unlockVault(db, passphrase)
-    return Vault.#load(db, key)
+    return Vault.#opened(databaseName, (db) => unlockVault(db, passphrase))
+  }
+
+  /**
+   * True once another window has erased this notebook or changed its passphrase.
+   * Every operation then fails; the interface has to open the vault again.
+   */
+  get superseded(): boolean {
+    return this.#superseded
   }
 
   get protection(): Protection {
@@ -205,9 +267,26 @@ export class Vault {
     // it only makes the notes evictable after a long spell of inactivity.
     void requestPersistentStorage()
 
+    // Under the lock, so that two windows opened together on a first launch
+    // cannot both find no vault and each write a key of its own.
+    return Vault.#opened(
+      databaseName,
+      async (db) => (await openVault(db)) ?? (await createVault(db)),
+    )
+  }
+
+  static async #opened(
+    databaseName: string | undefined,
+    keyFor: (db: IDBDatabase) => Promise<MasterKey>,
+  ): Promise<Vault> {
     const db = await openDatabase(databaseName)
-    const key = (await openVault(db)) ?? (await createVault(db))
-    return Vault.#load(db, key)
+    try {
+      return await withVaultLock(db.name, async () => Vault.#load(db, await keyFor(db)))
+    } catch (cause) {
+      // A mistyped passphrase must not leave a connection behind each time.
+      db.close()
+      throw cause
+    }
   }
 
   static async #load(db: IDBDatabase, key: MasterKey): Promise<Vault> {
@@ -217,7 +296,7 @@ export class Vault {
     const stored = await read<Envelope>(db, 'index', INDEX_KEY)
     const onDisk = stored ? await openJson<StoredIndex>(key, stored, indexContext()) : EMPTY_INDEX
 
-    const vault = new Vault(db, key, meta, upgraded(onDisk))
+    const vault = new Vault(db, key, meta, upgraded(onDisk), stored?.ct)
     // Facets are derived data, so an older vault is repaired by recomputing
     // them rather than by a migration that could get them wrong.
     if (onDisk.schema !== INDEX_SCHEMA) await vault.#rebuildFacets()
@@ -293,7 +372,7 @@ export class Vault {
      * at its default interval; the interface passes whatever the reader chose
      * in Settings, and `restore` forces a snapshot — see `nextHistory`.
      */
-    options: { snapshot?: SnapshotMode; intervalMs?: number } = {},
+    options: SaveOptions = {},
   ): Promise<DocSummary> {
     return this.#serialised(() => this.#saveDoc(id, patch, options))
   }
@@ -301,7 +380,7 @@ export class Vault {
   async #saveDoc(
     id: DocId,
     patch: { title?: string; icon?: string | null; content?: JsonValue },
-    options: { snapshot?: SnapshotMode; intervalMs?: number },
+    options: SaveOptions,
   ): Promise<DocSummary> {
     const current = await this.#readDoc(id)
     const now = new Date()
@@ -310,6 +389,9 @@ export class Vault {
     const contentChanged =
       patch.content !== undefined &&
       JSON.stringify(patch.content) !== JSON.stringify(current.content)
+    const writtenElsewhere =
+      options.base !== undefined && JSON.stringify(options.base) !== JSON.stringify(current.content)
+    const mode: SnapshotMode | undefined = writtenElsewhere ? 'always' : options.snapshot
 
     const updated: Doc = {
       ...current,
@@ -319,7 +401,7 @@ export class Vault {
       ...(contentChanged
         ? {
             history: nextHistory(current.history, current.content, now, {
-              ...(options.snapshot === undefined ? {} : { mode: options.snapshot }),
+              ...(mode === undefined ? {} : { mode }),
               ...(options.intervalMs === undefined ? {} : { intervalMs: options.intervalMs }),
             }),
           }
@@ -731,12 +813,12 @@ export class Vault {
       })
     }
 
-    entries.push({
-      op: 'put',
-      store: 'index',
-      key: INDEX_KEY,
-      value: await sealJson(nextKey, this.#index as unknown as JsonValue, indexContext()),
-    })
+    const sealedIndex = await sealJson(
+      nextKey,
+      this.#index as unknown as JsonValue,
+      indexContext(),
+    )
+    entries.push({ op: 'put', store: 'index', key: INDEX_KEY, value: sealedIndex })
 
     const meta: VaultMeta = { ...this.#meta, protection }
     entries.push(...protectionEntries(meta, deviceKey ? { deviceKey } : {}))
@@ -744,12 +826,12 @@ export class Vault {
 
     // The retired key encrypts nothing any more; its bytes are overwritten
     // rather than left for the garbage collector.
-    const retired = this.#key
+    this.#retire(this.#key)
     this.#key = nextKey
-    this.#retired.add(retired)
-    retired.fill(0)
     this.#meta = meta
+    this.#seen = sealedIndex.ct
     this.#emit()
+    this.#tellOthers()
   }
 
   /**
@@ -759,22 +841,43 @@ export class Vault {
    * against a closed database.
    */
   wipe(): Promise<StorageSurvey> {
-    return this.#serialised(async () => {
-      this.#db.close()
-      const remaining = await wipeEverything()
-      this.#index = EMPTY_INDEX
-      this.#emit()
-      return remaining
-    })
+    // Nothing to catch up with: a notebook this window can no longer read must
+    // still be one it can erase.
+    return this.#serialised(
+      async () => {
+        this.#db.close()
+        this.#erased = true
+        const remaining = await wipeEverything()
+        this.#index = EMPTY_INDEX
+        this.#emit()
+        this.#tellOthers()
+        return remaining
+      },
+      { catchUp: false },
+    )
   }
 
   survey(): Promise<StorageSurvey> {
     return surveyStorage()
   }
 
+  /**
+   * Lets go of the database once everything already asked for is done.
+   *
+   * Closing at once would fail the save an editor starts as it disappears —
+   * and the last sentence typed is exactly what is in it. Joining the queue one
+   * microtask later leaves room for the saves that the same screen change
+   * triggers.
+   */
   close(): void {
-    this.#db.close()
     this.#listeners.clear()
+    if (this.#channel) {
+      this.#channel.onmessage = null
+      this.#channel.close()
+    }
+    void Promise.resolve().then(() => {
+      this.#queue = this.#queue.then(() => this.#db.close())
+    })
   }
 
   /**
@@ -791,9 +894,18 @@ export class Vault {
    *
    * Operations inside call the private, unqueued variants (`#readDoc`,
    * `#saveDoc`, …): queueing again from inside would wait on itself forever.
+   *
+   * The queue orders this window; the lock orders all of them. Under it, the
+   * vault first adopts what another window has written, so that what gets
+   * written back is always the notebook as it is and not as it was here.
    */
-  #serialised<T>(run: () => Promise<T>): Promise<T> {
-    const result = this.#queue.then(run)
+  #serialised<T>(run: () => Promise<T>, { catchUp = true } = {}): Promise<T> {
+    const result = this.#queue.then(() =>
+      withVaultLock(this.#db.name, async () => {
+        if (catchUp) await this.#catchUp()
+        return run()
+      }),
+    )
     // The next operation waits for this one to settle, not to succeed: one
     // failed write must not block every write after it.
     this.#queue = result.then(
@@ -801,6 +913,74 @@ export class Vault {
       () => undefined,
     )
     return result
+  }
+
+  /** Adopts what another window has written since this one last looked. */
+  async #catchUp(): Promise<void> {
+    let meta: VaultMeta | undefined
+    let stored: Envelope | undefined
+    try {
+      meta = await readVaultMeta(this.#db)
+      stored = await read<Envelope>(this.#db, 'index', INDEX_KEY)
+    } catch (cause) {
+      // The connection is gone: another window erased or upgraded the database.
+      if ((cause as { name?: unknown } | null)?.name !== 'InvalidStateError') throw cause
+    }
+    if (!meta) {
+      throw this.#leaveBehind(
+        'This notebook was closed or erased by another window. Reload the page to open it again.',
+      )
+    }
+
+    if (meta.protection.kind === 'passphrase') {
+      const ours = this.#meta.protection
+      const same =
+        ours.kind === 'passphrase' && sameBytes(meta.protection.wrapped.ct, ours.wrapped.ct)
+      if (!same) {
+        throw this.#leaveBehind(
+          'The passphrase of this notebook was changed in another window. Copy what you have just written, then reload the page.',
+        )
+      }
+    } else {
+      const key = await openVault(this.#db)
+      if (key && !sameBytes(key, this.#key)) {
+        this.#retire(this.#key)
+        this.#key = key
+      }
+    }
+    this.#meta = meta
+
+    if (!stored || sameBytes(stored.ct, this.#seen)) return
+    const index = await openJson<StoredIndex>(this.#liveKey(), stored, indexContext())
+    this.#index = upgraded(index)
+    this.#seen = stored.ct
+    this.#emit()
+  }
+
+  #leaveBehind(message: string): SupersededVaultError {
+    if (!this.#superseded && !this.#erased) {
+      this.#superseded = true
+      this.#emit()
+    }
+    return new SupersededVaultError(message)
+  }
+
+  #retire(key: MasterKey): void {
+    this.#retired.add(key)
+    key.fill(0)
+  }
+
+  #tellOthers(): void {
+    try {
+      this.#channel?.postMessage('changed')
+    } catch {
+      // Closed meanwhile. The other windows still look before every operation.
+    }
+  }
+
+  /** Another window wrote something: look now rather than at the next click. */
+  #noticeOthers(): void {
+    this.#serialised(() => Promise.resolve()).catch(() => undefined)
   }
 
   /** The current master key, refusing to hand out one that has been zeroed. */
@@ -835,16 +1015,18 @@ export class Vault {
             },
       )
     }
-    entries.push({
-      op: 'put',
-      store: 'index',
-      key: INDEX_KEY,
-      value: await sealJson(this.#liveKey(), index as unknown as JsonValue, indexContext()),
-    })
+    const sealedIndex = await sealJson(
+      this.#liveKey(),
+      index as unknown as JsonValue,
+      indexContext(),
+    )
+    entries.push({ op: 'put', store: 'index', key: INDEX_KEY, value: sealedIndex })
 
     await writeBatch(this.#db, entries)
     this.#index = index
+    this.#seen = sealedIndex.ct
     this.#emit()
+    this.#tellOthers()
   }
 
   /**
