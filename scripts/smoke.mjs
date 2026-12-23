@@ -147,6 +147,40 @@ try {
     return result.value
   }
 
+  /** Opens another window of the same browser, and hands back its session. */
+  const openWindow = async (url) => {
+    const here = page.sessionId
+    delete page.sessionId
+    const { targetId: id } = await send('Target.createTarget', { url })
+    const attached = await send('Target.attachToTarget', { targetId: id, flatten: true })
+    page.sessionId = here
+    return { id, sessionId: attached.sessionId }
+  }
+
+  /** Runs a few steps in another window, then comes back to this one. */
+  const inWindow = async ({ sessionId: there }, run) => {
+    const here = page.sessionId
+    page.sessionId = there
+    try {
+      return await run()
+    } finally {
+      page.sessionId = here
+    }
+  }
+
+  /** Makes every write of this window fail as on a full disk, or lets them through. */
+  const fillDisk = (full) =>
+    evaluate(`
+      (() => {
+        const store = IDBObjectStore.prototype
+        window.__put ??= store.put
+        store.put = ${full}
+          ? function () { throw new DOMException('Simulated.', 'QuotaExceededError') }
+          : window.__put
+        return true
+      })()
+    `)
+
   /**
    * The label a person reads on a button.
    *
@@ -775,6 +809,10 @@ try {
     ['Name', 'Status', 'Due'].every((name) => columns.includes(name)),
     columns.join(', '),
   )
+  await setTitle('Groceries')
+  await evaluate(`document.querySelector('table input[aria-label="Name"]').focus()`)
+  await send('Input.insertText', { text: 'Buy bread' })
+  await sleep(1500)
 
   await evaluate(
     `[...document.querySelectorAll('nav[aria-label="Pages"] button')].find((b) => ${LABEL}(b) === 'Recipe note').click()`,
@@ -856,6 +894,29 @@ try {
     `[...document.querySelectorAll('dialog[aria-label="Settings"] button')].find((b) => b.textContent.includes('Export everything')).click()`,
   )
   await sleep(1200)
+
+  // Another window has something typed that it could not save when this one
+  // changes the passphrase under it. And the clock that locks an idle notebook
+  // is watched, to be moved forward by hand: it takes fifteen minutes.
+  const neighbour = await openWindow(await evaluate('location.href'))
+  await sleep(4000)
+  await inWindow(neighbour, async () => {
+    await fillDisk(true)
+    await setTitle('Typed next door')
+    await sleep(1000)
+  })
+  await evaluate(`
+    (() => {
+      window.__idle = []
+      const later = window.setTimeout
+      window.setTimeout = (run, delay, ...rest) => {
+        if (delay === 15 * 60_000) window.__idle.push(run)
+        return later(run, delay, ...rest)
+      }
+      return true
+    })()
+  `)
+
   await setInput('input[aria-label="New passphrase"]', PASSPHRASE)
   await setInput('input[aria-label="New passphrase again"]', PASSPHRASE)
   await sleep(300)
@@ -863,6 +924,35 @@ try {
     `[...document.querySelectorAll('dialog[aria-label="Settings"] button')].find((b) => b.textContent.includes('Protect with a passphrase')).click()`,
   )
   await sleep(8000)
+
+  await inWindow(neighbour, async () => {
+    check(
+      'the other window locks, and says that something in it is not saved',
+      await evaluate(
+        `document.body.innerText.includes('Nook is locked') && document.body.innerText.includes('is not saved yet')`,
+      ),
+    )
+    await fillDisk(false)
+    await setInput('input[aria-label="Passphrase"]', PASSPHRASE)
+    await clickButton('Unlock')
+    await sleep(8000)
+    check(
+      'and unlocking it brings back what was typed there',
+      await evaluate(
+        `document.querySelector('input[aria-label="Page title"]')?.value === 'Typed next door'`,
+      ),
+    )
+    await setTitle('Recipe note')
+    await sleep(2500)
+  })
+  await send('Target.closeTarget', { targetId: neighbour.id })
+
+  await evaluate(`window.__idle.at(-1)?.()`)
+  await sleep(1000)
+  check(
+    'a notebook just protected locks itself when left idle, without a reload',
+    await evaluate(`document.body.innerText.includes('Nook is locked')`),
+  )
 
   await goto(BASE)
   check(
@@ -913,7 +1003,7 @@ try {
   // greeting its owner with an empty state every morning.
   // The page arrives on demand and has to be decrypted, so give it a moment.
   // Asserted as "a page, not the empty state" rather than "a prose editor":
-  // the last page edited by this point is the database, which renders a table.
+  // which page was edited last is decided by the steps above.
   await sleep(2500)
   check(
     'arriving with no page named opens the last one edited',
@@ -1038,6 +1128,97 @@ try {
     await evaluate(
       `document.body.innerText.includes('Recipe note') &&
        !!document.querySelector('.bn-editor[contenteditable=true]')`,
+    ),
+  )
+
+  // --- A full disk, and a database shared ---------------------------------
+  //
+  // Nothing may act on the stored page in the name of the one on screen while
+  // the two differ, and an attempt that failed must not come back later over
+  // what was typed since.
+
+  const openPage = async (title) => {
+    await evaluate(
+      `[...document.querySelectorAll('nav[aria-label="Pages"] button')].find((b) => ${LABEL}(b) === ${JSON.stringify(title)}).click()`,
+    )
+    await sleep(1500)
+  }
+
+  await openPage('Groceries')
+  await clickButton('Share')
+  await sleep(600)
+  await clickButton('Prepare it unencrypted')
+  await sleep(1500)
+  const databaseLink = await evaluate(
+    `document.querySelector('input[aria-label="The share link"]')?.value ?? ''`,
+  )
+  await evaluate(
+    `[...document.querySelectorAll('dialog[open] button')].find((b) => ${LABEL}(b) === 'Close')?.click()`,
+  )
+  await sleep(400)
+
+  await evaluate(
+    `document.querySelector('nav[aria-label="Pages"] button[aria-label="New page"]').click()`,
+  )
+  await sleep(2500)
+  await setTitle('A confidential name')
+  await evaluate(`document.querySelector('.bn-editor[contenteditable=true]').focus()`)
+  await send('Input.insertText', { text: 'A line, so that a version is kept.' })
+  await sleep(2000)
+  await fillDisk(true)
+  await setTitle('An ordinary name')
+  await sleep(300)
+  await clickButton('Share')
+  await sleep(800)
+  check(
+    'a page whose last words cannot be saved is not shared as it was before them',
+    await evaluate(
+      `!document.querySelector('dialog[open]') && document.body.innerText.includes('This page was not shared')`,
+    ),
+  )
+  await evaluate(
+    `[...document.querySelectorAll('dialog[open] button')].find((b) => ${LABEL}(b) === 'Close')?.click()`,
+  )
+
+  // Left with a write that failed, then renamed once there is room again.
+  await openPage('Recipe note')
+  await fillDisk(false)
+  await openPage('A confidential name')
+  await setTitle('The newest name')
+  await sleep(8000)
+  check(
+    'an attempt that failed never comes back over a newer name',
+    await evaluate(
+      `document.querySelector('nav[aria-label="Pages"]').innerText.includes('The newest name')`,
+    ),
+  )
+
+  await fillDisk(true)
+  await setTitle('Typed on a full disk')
+  await evaluate(
+    `[...document.querySelectorAll('button')].find((b) => /^show snapshots/i.test(${LABEL}(b))).click()`,
+  )
+  await sleep(300)
+  await clickButton('Restore')
+  await sleep(3000)
+  check(
+    'a version is not put back while what it would replace cannot be saved',
+    await evaluate(
+      `document.body.innerText.includes('This version was not put back') &&
+       document.querySelector('input[aria-label="Page title"]')?.value === 'Typed on a full disk'`,
+    ),
+  )
+  await fillDisk(false)
+  await sleep(6000)
+
+  await goto(databaseLink)
+  await clickButton('Read it')
+  await sleep(2500)
+  check(
+    'a shared database shows its rows, and nothing to change them with',
+    await evaluate(
+      `document.body.innerText.includes('Buy bread') &&
+       !document.querySelector('table input, table select')`,
     ),
   )
 
