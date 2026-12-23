@@ -3,6 +3,7 @@ import { normalize } from '../../core/model/facets'
 import { UNTITLED, type DocId, type Point } from '../../core/model/types'
 import { useVault, useVaultIndex } from '../app/VaultProvider'
 import { Button } from '../design/Button'
+import { isDrag, zoomedAt, type Camera } from './camera'
 
 /**
  * The map: every page as a card on a plane you can pan and zoom, with a line
@@ -33,8 +34,14 @@ export function CanvasView({
   const index = useVaultIndex()
   const surface = useRef<HTMLDivElement>(null)
 
-  const [camera, setCamera] = useState({ x: 0, y: 0, zoom: 1 })
-  const [dragging, setDragging] = useState<{ id: DocId; dx: number; dy: number } | null>(null)
+  const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 })
+  const [dragging, setDragging] = useState<{
+    id: DocId
+    dx: number
+    dy: number
+    /** Where on the screen the card was picked up. */
+    from: Point
+  } | null>(null)
   const [panning, setPanning] = useState<{ x: number; y: number } | null>(null)
   /** Positions being dragged, before they are committed to the vault. */
   const [preview, setPreview] = useState<Record<DocId, Point>>({})
@@ -128,6 +135,23 @@ export function CanvasView({
     })
   }, [placed])
 
+  /** Forgets a drag: the card is where the vault says it is. */
+  const settle = (id: DocId) =>
+    setPreview((current) => {
+      const { [id]: _settled, ...rest } = current
+      return rest
+    })
+
+  const zoomBy = (factor: number, clientX?: number, clientY?: number) => {
+    const box = surface.current?.getBoundingClientRect()
+    if (!box) return
+    const at = {
+      x: clientX === undefined ? box.width / 2 : clientX - box.left,
+      y: clientY === undefined ? box.height / 2 : clientY - box.top,
+    }
+    setCamera((current) => zoomedAt(current, factor, at))
+  }
+
   const toWorld = (clientX: number, clientY: number) => {
     const box = surface.current?.getBoundingClientRect()
     return {
@@ -141,9 +165,15 @@ export function CanvasView({
       <header className="flex h-11 shrink-0 items-center justify-between border-b border-line px-4">
         <span className="text-sm font-medium">Map</span>
         <div className="flex items-center gap-2">
-          <span className="text-2xs text-ink-faint">
+          <span className="text-2xs text-ink-faint max-md:hidden">
             Drag to move · scroll to zoom · click a card to open it
           </span>
+          <Button size="sm" aria-label="Zoom out" onClick={() => zoomBy(1 / 1.25)}>
+            −
+          </Button>
+          <Button size="sm" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>
+            +
+          </Button>
           <Button size="sm" onClick={onClose}>
             Close
           </Button>
@@ -156,11 +186,7 @@ export function CanvasView({
         // instead of scrolling the page out from under it.
         className="relative flex-1 touch-none overflow-hidden"
         onWheel={(event) => {
-          const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1
-          setCamera((current) => ({
-            ...current,
-            zoom: Math.min(2.5, Math.max(0.2, current.zoom * factor)),
-          }))
+          zoomBy(event.deltaY < 0 ? 1.1 : 1 / 1.1, event.clientX, event.clientY)
         }}
         onPointerDown={(event) => {
           if (event.target === event.currentTarget) {
@@ -169,29 +195,14 @@ export function CanvasView({
           }
         }}
         onPointerMove={(event) => {
-          if (panning) {
-            const dx = (event.clientX - panning.x) / camera.zoom
-            const dy = (event.clientY - panning.y) / camera.zoom
-            setPanning({ x: event.clientX, y: event.clientY })
-            setCamera((current) => ({ ...current, x: current.x + dx, y: current.y + dy }))
-          } else if (dragging) {
-            const world = toWorld(event.clientX, event.clientY)
-            setPreview((current) => ({
-              ...current,
-              [dragging.id]: { x: world.x - dragging.dx, y: world.y - dragging.dy },
-            }))
-          }
+          if (!panning) return
+          const dx = (event.clientX - panning.x) / camera.zoom
+          const dy = (event.clientY - panning.y) / camera.zoom
+          setPanning({ x: event.clientX, y: event.clientY })
+          setCamera((current) => ({ ...current, x: current.x + dx, y: current.y + dy }))
         }}
-        onPointerUp={() => {
-          setPanning(null)
-          if (dragging) {
-            const point = preview[dragging.id]
-            // Written once, when the drag ends: a save per pointer move would
-            // encrypt and store the whole index dozens of times a second.
-            if (point) void vault.placeOnCanvas(dragging.id, point)
-            setDragging(null)
-          }
-        }}
+        onPointerUp={() => setPanning(null)}
+        onPointerCancel={() => setPanning(null)}
       >
         <div
           className="absolute origin-top-left"
@@ -232,11 +243,18 @@ export function CanvasView({
                 onPointerDown={(event) => {
                   event.stopPropagation()
                   const world = toWorld(event.clientX, event.clientY)
-                  setDragging({ id: doc.id, dx: world.x - point.x, dy: world.y - point.y })
+                  setDragging({
+                    id: doc.id,
+                    dx: world.x - point.x,
+                    dy: world.y - point.y,
+                    from: { x: event.clientX, y: event.clientY },
+                  })
                   event.currentTarget.setPointerCapture(event.pointerId)
                 }}
                 onPointerMove={(event) => {
                   if (dragging?.id !== doc.id) return
+                  const here = { x: event.clientX, y: event.clientY }
+                  if (!preview[doc.id] && !isDrag(dragging.from, here)) return
                   const world = toWorld(event.clientX, event.clientY)
                   setPreview((current) => ({
                     ...current,
@@ -245,10 +263,22 @@ export function CanvasView({
                 }}
                 onPointerUp={(event) => {
                   event.stopPropagation()
-                  const moved = preview[doc.id]
-                  if (moved) void vault.placeOnCanvas(doc.id, moved)
-                  else onOpen(doc.id)
                   setDragging(null)
+                  const moved = preview[doc.id]
+                  // Written once, when the drag ends: a save per pointer move
+                  // would encrypt and store the whole index dozens of times a
+                  // second.
+                  if (moved) {
+                    void vault.placeOnCanvas(doc.id, moved).finally(() => settle(doc.id))
+                  } else if (dragging?.id === doc.id) onOpen(doc.id)
+                }}
+                onPointerCancel={() => {
+                  setDragging(null)
+                  settle(doc.id)
+                }}
+                onClick={(event) => {
+                  // From the keyboard, where no pointer went up.
+                  if (event.detail === 0) onOpen(doc.id)
                 }}
                 style={{ left: point.x, top: point.y, width: CARD_WIDTH, minHeight: CARD_HEIGHT }}
                 className="absolute cursor-grab rounded-lg border border-line bg-raised px-3 py-2 text-left text-sm shadow-menu active:cursor-grabbing"
