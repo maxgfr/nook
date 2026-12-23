@@ -119,12 +119,13 @@ try {
     else waiting.resolve(message.result)
   })
 
-  let sessionId
+  // Empty until a page is attached: until then a command goes to the browser.
+  const page = {}
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
       const id = ++nextId
       pending.set(id, { resolve, reject })
-      socket.send(JSON.stringify({ id, method, params, sessionId }))
+      socket.send(JSON.stringify({ id, method, params, ...page }))
     })
 
   // Sent before attaching to a page, so it reaches the browser target and
@@ -133,7 +134,8 @@ try {
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DOWNLOADS })
 
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
-  ;({ sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }))
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+  page.sessionId = sessionId
 
   const evaluate = async (expression) => {
     const { result, exceptionDetails } = await send('Runtime.evaluate', {

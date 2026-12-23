@@ -104,42 +104,70 @@ describe('rows and columns', () => {
   })
 })
 
-describe('filtering', () => {
-  function seeded() {
-    const { collection, name, status } = fixture()
-    let next = collection
-    for (const [label, state] of [
-      ['Alpha', 'Done'],
-      ['Beta', 'Doing'],
-      ['Gamma', null],
-    ] as const) {
-      const row = { id: label, cells: { [name]: label, [status]: state } }
-      next = addRow(next, row)
-    }
-    return { collection: next, name, status }
+function filterable() {
+  const { collection, name, status } = fixture()
+  let next = collection
+  for (const [label, state] of [
+    ['Alpha', 'Done'],
+    ['Beta', 'Doing'],
+    ['Gamma', null],
+  ] as const) {
+    const row = { id: label, cells: { [name]: label, [status]: state } }
+    next = addRow(next, row)
   }
+  return { collection: next, name, status }
+}
 
+function dated() {
+  const { collection, name, due } = fixture()
+  let next = collection
+  for (const [label, date] of [
+    ['b', '2026-03-01'],
+    ['a', '2026-01-01'],
+    ['blank', null],
+    ['c', '2026-02-01'],
+  ] as const) {
+    next = addRow(next, { id: label, cells: { [name]: label, [due]: date } })
+  }
+  return { collection: next, name, due }
+}
+
+function boarded() {
+  const { collection, name, status } = fixture()
+  let next = collection
+  for (const [label, state] of [
+    ['a', 'To do'],
+    ['b', 'Doing'],
+    ['c', 'To do'],
+    ['d', null],
+  ] as const) {
+    next = addRow(next, { id: label, cells: { [name]: label, [status]: state } })
+  }
+  return { collection: next, status }
+}
+
+describe('filtering', () => {
   it('keeps everything when there is no filter', () => {
-    const { collection } = seeded()
+    const { collection } = filterable()
     expect(visibleRows(collection, table())).toHaveLength(3)
   })
 
   it('matches an exact value', () => {
-    const { collection, status } = seeded()
+    const { collection, status } = filterable()
     const view = table({ filters: [{ propertyId: status, operator: 'is', value: 'Done' }] })
 
     expect(ids(visibleRows(collection, view))).toEqual(['Alpha'])
   })
 
   it('matches a substring, ignoring case', () => {
-    const { collection, name } = seeded()
+    const { collection, name } = filterable()
     const view = table({ filters: [{ propertyId: name, operator: 'contains', value: 'ET' }] })
 
     expect(ids(visibleRows(collection, view))).toEqual(['Beta'])
   })
 
   it('finds blanks and non-blanks', () => {
-    const { collection, status } = seeded()
+    const { collection, status } = filterable()
 
     expect(
       ids(
@@ -157,7 +185,7 @@ describe('filtering', () => {
   })
 
   it('combines filters with AND', () => {
-    const { collection, name, status } = seeded()
+    const { collection, name, status } = filterable()
     const view = table({
       filters: [
         { propertyId: status, operator: 'isNotEmpty' },
@@ -169,7 +197,7 @@ describe('filtering', () => {
   })
 
   it('hides everything on an operator it does not know', () => {
-    const { collection, status } = seeded()
+    const { collection, status } = filterable()
     const view = table({ filters: [{ propertyId: status, operator: 'wat' as never }] })
 
     // Visible immediately, unlike a filter that silently does nothing.
@@ -178,22 +206,8 @@ describe('filtering', () => {
 })
 
 describe('sorting', () => {
-  function seeded() {
-    const { collection, name, due } = fixture()
-    let next = collection
-    for (const [label, date] of [
-      ['b', '2026-03-01'],
-      ['a', '2026-01-01'],
-      ['blank', null],
-      ['c', '2026-02-01'],
-    ] as const) {
-      next = addRow(next, { id: label, cells: { [name]: label, [due]: date } })
-    }
-    return { collection: next, name, due }
-  }
-
   it('sorts ascending and descending', () => {
-    const { collection, due } = seeded()
+    const { collection, due } = dated()
 
     expect(
       ids(visibleRows(collection, table({ sorts: [{ propertyId: due, direction: 'asc' }] }))),
@@ -204,7 +218,7 @@ describe('sorting', () => {
   })
 
   it('keeps blanks last in both directions', () => {
-    const { collection, due } = seeded()
+    const { collection, due } = dated()
 
     // Burying the dated rows under the undated ones is never what was meant.
     for (const direction of ['asc', 'desc'] as const) {
@@ -243,22 +257,8 @@ describe('sorting', () => {
 })
 
 describe('grouping into a board', () => {
-  function seeded() {
-    const { collection, name, status } = fixture()
-    let next = collection
-    for (const [label, state] of [
-      ['a', 'To do'],
-      ['b', 'Doing'],
-      ['c', 'To do'],
-      ['d', null],
-    ] as const) {
-      next = addRow(next, { id: label, cells: { [name]: label, [status]: state } })
-    }
-    return { collection: next, status }
-  }
-
   it('shows every declared option, even an empty one', () => {
-    const { collection, status } = seeded()
+    const { collection, status } = boarded()
 
     const groups = groupRows(collection, table({ kind: 'board', groupBy: status }))
 
@@ -269,7 +269,7 @@ describe('grouping into a board', () => {
   })
 
   it('hides the blank column when nothing is unset', () => {
-    const { collection, status } = seeded()
+    const { collection, status } = boarded()
     const filled = setCell(collection, 'd', status, 'Done')
 
     const groups = groupRows(filled, table({ kind: 'board', groupBy: status }))
@@ -278,13 +278,13 @@ describe('grouping into a board', () => {
   })
 
   it('falls back to a single group without a grouping column', () => {
-    const { collection } = seeded()
+    const { collection } = boarded()
 
     expect(groupRows(collection, table({ kind: 'board' })).map((g) => g.label)).toEqual(['All'])
   })
 
   it('applies the view’s filters before grouping', () => {
-    const { collection, status } = seeded()
+    const { collection, status } = boarded()
     const view = table({
       kind: 'board',
       groupBy: status,

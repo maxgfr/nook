@@ -38,6 +38,9 @@ import { download, fileNameFrom } from '../design/download'
  * `LoadedEditor` only renders once it is there. The `doc.id` key guarantees
  * that opening another page rebuilds the editor rather than trying to swap its
  * content under the caret.
+ *
+ * Rendered with the page as its `key`, so nothing read for one page is ever
+ * shown for another, not even on the way back to the first.
  */
 export function DocEditor({
   docId,
@@ -53,8 +56,6 @@ export function DocEditor({
 
   useEffect(() => {
     let cancelled = false
-    setDoc(null)
-    setError(null)
 
     vault
       .readDoc(docId)

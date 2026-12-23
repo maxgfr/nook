@@ -136,7 +136,7 @@ function Workspace({ theme, onThemeChange }: { theme: Theme; onThemeChange: (t: 
         {current ? (
           <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
             <OpenSettingsContext value={openSettings}>
-              <DocEditor docId={current} onOpenPages={() => setPagesOpen(true)} />
+              <DocEditor key={current} docId={current} onOpenPages={() => setPagesOpen(true)} />
             </OpenSettingsContext>
           </Suspense>
         ) : (

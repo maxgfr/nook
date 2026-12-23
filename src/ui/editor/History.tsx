@@ -53,6 +53,8 @@ export function History({ docId }: { docId: DocId }) {
   const summary = index.docs[docId]
 
   useEffect(() => {
+    // Gone from the index: the page was deleted, and there is nothing to read.
+    if (!summary) return
     let cancelled = false
     void vault.history(docId).then((history) => {
       if (!cancelled) setSnapshots(history)

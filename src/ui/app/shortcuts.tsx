@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 
 /**
  * The keyboard, and the chips that teach it.
@@ -39,7 +39,9 @@ export function shortcutLabel(key: string, shift = false): string {
  * worse than letting the browser have it back.
  *
  * The handler is read through a ref so that a shortcut does not re-register on
- * every render of the component that owns it.
+ * every render of the component that owns it. The ref is written once the
+ * render is on screen, never during it: React may throw a render away, and the
+ * shortcut must not run the handler of a screen that was never shown.
  */
 export function useShortcut(
   key: string,
@@ -48,7 +50,9 @@ export function useShortcut(
 ): void {
   const { shift = false, enabled = true } = options
   const latest = useRef(run)
-  latest.current = run
+  useLayoutEffect(() => {
+    latest.current = run
+  })
 
   useEffect(() => {
     if (!enabled) return

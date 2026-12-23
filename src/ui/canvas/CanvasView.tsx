@@ -39,16 +39,17 @@ export function CanvasView({
   /** Positions being dragged, before they are committed to the vault. */
   const [preview, setPreview] = useState<Record<DocId, Point>>({})
 
-  const docs = useMemo(() => Object.values(index.docs), [index])
+  const { docs: summaries, positions, facets } = index
+  const docs = useMemo(() => Object.values(summaries), [summaries])
 
   const placed = useMemo(() => {
     const map = new Map<DocId, Point>()
     docs.forEach((doc, order) => {
-      const stored = preview[doc.id] ?? index.positions[doc.id]
+      const stored = preview[doc.id] ?? positions[doc.id]
       map.set(doc.id, stored ?? spiral(order))
     })
     return map
-  }, [docs, index.positions, preview])
+  }, [docs, positions, preview])
 
   const edges = useMemo(() => {
     const byTitle = new Map<string, DocId>()
@@ -59,13 +60,13 @@ export function CanvasView({
 
     const lines: { from: DocId; to: DocId }[] = []
     for (const doc of docs) {
-      for (const link of index.facets[doc.id]?.links ?? []) {
+      for (const link of facets[doc.id]?.links ?? []) {
         const target = byTitle.get(link)
         if (target && target !== doc.id) lines.push({ from: doc.id, to: target })
       }
     }
     return lines
-  }, [docs, index.facets])
+  }, [docs, facets])
 
   /**
    * The first view frames what is there.

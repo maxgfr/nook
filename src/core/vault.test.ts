@@ -295,15 +295,15 @@ describe('keeping a version by hand', () => {
   })
 })
 
-describe('dropping a kept version', () => {
-  const twoSnapshots = async () => {
-    const vault = await freshVault()
-    const doc = await vault.createDoc({ title: SURVIVING_TITLE })
-    await vault.saveDoc(doc.id, { content: SURVIVING_CONTENT })
-    await vault.snapshot(doc.id)
-    return { vault, doc }
-  }
+const twoSnapshots = async () => {
+  const vault = await freshVault()
+  const doc = await vault.createDoc({ title: SURVIVING_TITLE })
+  await vault.saveDoc(doc.id, { content: SURVIVING_CONTENT })
+  await vault.snapshot(doc.id)
+  return { vault, doc }
+}
 
+describe('dropping a kept version', () => {
   it('removes the one asked for and leaves the rest', async () => {
     const { vault, doc } = await twoSnapshots()
     const [newest, oldest] = await vault.history(doc.id)

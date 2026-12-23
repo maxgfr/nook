@@ -286,6 +286,8 @@ function CardMeta({
  * March looks broken.
  */
 function CalendarView({ collection, view }: { collection: CollectionContent; view: View }) {
+  // Read once: the clock is not something a render may consult.
+  const [today] = useState(() => new Date())
   const rows = visibleRows(collection, view)
   const dateProperty =
     collection.properties.find((property) => property.id === view.groupBy) ??
@@ -308,7 +310,7 @@ function CalendarView({ collection, view }: { collection: CollectionContent; vie
   }
 
   const first = [...byDay.keys()].toSorted()[0]
-  const anchor = first ? new Date(`${first}T00:00:00`) : new Date()
+  const anchor = first ? new Date(`${first}T00:00:00`) : today
   const year = anchor.getFullYear()
   const month = anchor.getMonth()
   const daysInMonth = new Date(year, month + 1, 0).getDate()

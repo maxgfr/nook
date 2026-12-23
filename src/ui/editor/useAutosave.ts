@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 /**
  * Debounced autosave.
@@ -29,8 +29,12 @@ export function useAutosave<Patch extends object>(
 
   // The save function changes identity on every render; we keep the latest one
   // without recreating `flush`, whose stability the effect cleanup depends on.
+  // Written after the render is committed: a render React discards must not
+  // decide where the next save goes.
   const saveRef = useRef(save)
-  saveRef.current = save
+  useLayoutEffect(() => {
+    saveRef.current = save
+  })
 
   const flush = useCallback(async () => {
     if (timer.current !== null) {
