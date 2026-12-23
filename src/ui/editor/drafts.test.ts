@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Doc } from '../../core/model/types'
+import { Drafts, type DraftStore } from './drafts'
+
+const page = (id: string, more: Partial<Doc> = {}): Doc => ({
+  id,
+  parentId: null,
+  title: 'As stored',
+  icon: null,
+  createdAt: '2026-08-04T10:00:00.000Z',
+  updatedAt: '2026-08-04T10:00:00.000Z',
+  order: 0,
+  content: [{ text: 'as stored' }],
+  ...more,
+})
+
+/** A notebook in memory, whose disk can be full. */
+function notebook(...pages: Doc[]) {
+  const docs: Record<string, Doc> = Object.fromEntries(pages.map((doc) => [doc.id, doc]))
+  const saves: Parameters<DraftStore['saveDoc']>[] = []
+  const store = {
+    full: false,
+    superseded: false,
+    index: { schema: 3 as const, docs, facets: {}, positions: {} },
+    saveDoc: (...asked: Parameters<DraftStore['saveDoc']>): ReturnType<DraftStore['saveDoc']> => {
+      const [id, patch] = asked
+      const doc = docs[id]
+      if (store.full || store.superseded || !doc) return Promise.reject(new Error('Not saved.'))
+      saves.push(asked)
+      const saved = { ...doc, ...patch, updatedAt: `after save ${saves.length}` }
+      docs[id] = saved
+      return Promise.resolve(saved)
+    },
+  }
+  return { store, docs, saves }
+}
+
+describe('what is typed outlives the editor', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('never lets a write that failed come back over a newer one of the same page', async () => {
+    const { store, docs, saves } = notebook(page('a'))
+    const drafts = new Drafts()
+    drafts.saveIn(store)
+
+    store.full = true
+    const first = drafts.of('a')
+    const close = first.hold()
+    first.over(page('a'))
+    first.schedule({ title: 'First name' })
+    close()
+    await vi.advanceTimersByTimeAsync(1000)
+
+    store.full = false
+    const second = drafts.of('a')
+    second.hold()
+    second.schedule({ title: 'Second name' })
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(docs['a']?.title).toBe('Second name')
+    expect(saves.at(-1)?.[1]).toEqual({ title: 'Second name' })
+  })
+
+  it('shows, when the page is opened again, what could not be saved', async () => {
+    const { store } = notebook(page('a'))
+    const drafts = new Drafts()
+    drafts.saveIn(store)
+    store.full = true
+
+    const close = drafts.of('a').hold()
+    drafts.of('a').schedule({ content: [{ text: 'typed' }] })
+    close()
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(drafts.of('a').over(page('a'))).toMatchObject({
+      title: 'As stored',
+      content: [{ text: 'typed' }],
+    })
+  })
+
+  it('saves in the vault that is unlocked what the locked one could not take', async () => {
+    const before = notebook(page('a'))
+    const drafts = new Drafts()
+    drafts.saveIn(before.store)
+    const draft = drafts.of('a')
+    const close = draft.hold()
+    draft.over(page('a'))
+    draft.schedule({ content: [{ text: 'typed' }] })
+
+    // Another window turned the passphrase on: this vault can no longer write.
+    before.store.superseded = true
+    close()
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(drafts.unsaved).toBe(true)
+
+    const after = notebook(page('a'))
+    drafts.saveIn(after.store)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(after.docs['a']?.content).toEqual([{ text: 'typed' }])
+    // What the draft started from goes with it, so a version written in the
+    // other window meanwhile would be kept as a snapshot.
+    expect(after.saves[0]?.[2]).toMatchObject({ base: [{ text: 'as stored' }] })
+    expect(drafts.unsaved).toBe(false)
+  })
+
+  it('forgets a page that was deleted, instead of trying forever', async () => {
+    const { store, docs } = notebook(page('a'), page('b'))
+    const drafts = new Drafts()
+    drafts.saveIn(store)
+
+    const close = drafts.of('a').hold()
+    drafts.of('a').schedule({ title: 'Too late' })
+    delete docs['a']
+    close()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(drafts.unsaved).toBe(false)
+
+    store.superseded = true
+    const closeOther = drafts.of('b').hold()
+    drafts.of('b').schedule({ title: 'Erased in the other window' })
+    closeOther()
+    await vi.advanceTimersByTimeAsync(0)
+    drafts.saveIn(notebook().store)
+    expect(drafts.unsaved).toBe(false)
+  })
+})

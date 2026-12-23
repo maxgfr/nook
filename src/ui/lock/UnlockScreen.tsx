@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button } from '../design/Button'
 import { Icon } from '../design/Icon'
 import type { LockControls } from '../app/VaultProvider'
+import { useUnsavedDrafts } from '../editor/useAutosave'
 
 /**
  * The screen standing between a passphrase vault and its contents.
@@ -16,6 +17,7 @@ import type { LockControls } from '../app/VaultProvider'
 export function UnlockScreen({ controls, error }: { controls: LockControls; error?: string }) {
   const [passphrase, setPassphrase] = useState('')
   const [busy, setBusy] = useState(false)
+  const unsaved = useUnsavedDrafts()
 
   const submit = async () => {
     if (passphrase === '' || busy) return
@@ -44,6 +46,12 @@ export function UnlockScreen({ controls, error }: { controls: LockControls; erro
         <p className="mt-2 text-sm text-ink-muted">
           Your notes are encrypted on this device. Enter your passphrase to open them.
         </p>
+        {unsaved && (
+          <p role="status" className="mt-2 text-sm text-warning">
+            What you last wrote here is not saved yet. Keep this window open and unlock the notebook
+            to save it.
+          </p>
+        )}
 
         <input
           type="password"

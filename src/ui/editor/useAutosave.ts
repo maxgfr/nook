@@ -1,67 +1,39 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
-import { SaveQueue, type SaveState } from './saveQueue'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import type { DocId } from '../../core/model/types'
+import { drafts } from './drafts'
 
 /**
- * Debounced autosave, tied to the life of the page being edited.
+ * Debounced autosave, for the page an editor is showing.
  *
- * What to write and when to try again is `SaveQueue`'s business. This adds the
- * moments only a browser knows about:
- *
- *   - the tab goes to the background or closes, and a pending timer will never
- *     fire;
- *   - the component goes away, typically when changing page;
- *   - the window is about to close with something still unsaved: the browser
- *     then asks before leaving.
+ * What to write and when to try again is `SaveQueue`'s business, and what
+ * becomes of it once the editor is gone is `Drafts`'. This only ties the draft
+ * of a page to the life of its editor: going away, typically when changing
+ * page, sends what is left without waiting for a pause in typing.
  */
 
 export type { SaveState } from './saveQueue'
 
-export function useAutosave<Patch extends object>(save: (patch: Patch) => Promise<unknown>) {
-  const [state, setState] = useState<SaveState>('saved')
-  const [error, setError] = useState<unknown>(null)
-  const [queue] = useState(
-    () =>
-      new SaveQueue<Patch>(save, {
-        onState: (next, cause) => {
-          setState(next)
-          if (next === 'error') setError(cause)
-        },
-      }),
+export function useAutosave(docId: DocId) {
+  const [draft] = useState(() => drafts.of(docId))
+  const { state, error } = useSyncExternalStore(
+    useCallback((onChange: () => void) => draft.subscribe(onChange), [draft]),
+    () => draft.status,
   )
 
-  // The save function changes identity on every render. Handed over after the
-  // render is committed: a render React discards must not decide where the next
-  // save goes.
-  useLayoutEffect(() => queue.writeWith(save))
+  useEffect(() => draft.hold(), [draft])
 
-  useEffect(() => {
-    const onHidden = () => {
-      // `visibilitychange` is the last reliable signal on mobile: `unload`
-      // is not guaranteed there when the system closes the tab.
-      if (document.visibilityState === 'hidden') void queue.flush()
-    }
-    const onPageHide = () => void queue.flush()
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!queue.unsaved) return
-      // Encrypting and writing takes longer than a closing page is given.
-      void queue.flush()
-      event.preventDefault()
-    }
+  return { draft, state, error }
+}
 
-    document.addEventListener('visibilitychange', onHidden)
-    globalThis.addEventListener('pagehide', onPageHide)
-    globalThis.addEventListener('beforeunload', onBeforeUnload)
-    return () => {
-      document.removeEventListener('visibilitychange', onHidden)
-      globalThis.removeEventListener('pagehide', onPageHide)
-      globalThis.removeEventListener('beforeunload', onBeforeUnload)
-      queue.release()
-    }
-  }, [queue])
-
-  const schedule = useCallback((patch: Partial<Patch>) => queue.schedule(patch), [queue])
-  const flush = useCallback(() => queue.flush(), [queue])
-  const isUnsaved = useCallback(() => queue.unsaved, [queue])
-
-  return { state, error: state === 'error' ? error : null, schedule, flush, isUnsaved }
+/**
+ * Whether something typed in this window is not saved yet.
+ *
+ * Also true for a page that is closed, or behind the lock screen: the write
+ * that failed there is kept until it can be done.
+ */
+export function useUnsavedDrafts(): boolean {
+  return useSyncExternalStore(
+    useCallback((onChange: () => void) => drafts.subscribe(onChange), []),
+    () => drafts.unsaved,
+  )
 }

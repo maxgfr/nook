@@ -25,7 +25,7 @@ export type SaveQueueOptions = {
 const ATTEMPTS_AFTER_RELEASE = 12
 
 export class SaveQueue<Patch extends object> {
-  #save: (patch: Patch) => Promise<unknown>
+  readonly #save: (patch: Patch) => Promise<unknown>
   readonly #delay: number
   readonly #retry: number
   readonly #onState: (state: SaveState, cause?: unknown) => void
@@ -33,6 +33,8 @@ export class SaveQueue<Patch extends object> {
   #queued: Partial<Patch> = {}
   /** For each field, the last flush that carried it. */
   readonly #sent = new Map<PropertyKey, number>()
+  /** What each flush that has no answer yet is carrying, oldest first. */
+  readonly #unanswered = new Map<number, Partial<Patch>>()
   #flushes = 0
   #inFlight = 0
   #settled: Promise<unknown> = Promise.resolve()
@@ -46,14 +48,14 @@ export class SaveQueue<Patch extends object> {
     this.#onState = options.onState ?? (() => undefined)
   }
 
-  /** Changes where the next writes go. */
-  writeWith(save: (patch: Patch) => Promise<unknown>): void {
-    this.#save = save
-  }
-
   /** True while closing the page would lose something. */
   get unsaved(): boolean {
     return this.#inFlight > 0 || this.#hasQueued()
+  }
+
+  /** Everything that is not known to be on disk, the newest of each field. */
+  get waiting(): Partial<Patch> {
+    return Object.assign({}, ...this.#unanswered.values(), this.#queued) as Partial<Patch>
   }
 
   schedule(patch: Partial<Patch>): void {
@@ -82,10 +84,22 @@ export class SaveQueue<Patch extends object> {
     void this.flush()
   }
 
+  /** The page is back, or can be written again: insist for as long as it takes. */
+  hold(): void {
+    this.#attemptsLeft = Number.POSITIVE_INFINITY
+  }
+
+  /** There is nowhere left to write this. */
+  discard(): void {
+    this.#clearTimer()
+    this.#queued = {}
+  }
+
   async #send(patch: Partial<Patch>): Promise<void> {
     this.#queued = {}
     const turn = ++this.#flushes
     for (const field of Object.keys(patch)) this.#sent.set(field, turn)
+    this.#unanswered.set(turn, patch)
 
     this.#inFlight++
     this.#onState('saving')
@@ -99,6 +113,7 @@ export class SaveQueue<Patch extends object> {
       const stillWanted = Object.entries(patch).filter(([field]) => this.#sent.get(field) === turn)
       this.#queued = { ...(Object.fromEntries(stillWanted) as Partial<Patch>), ...this.#queued }
     }
+    this.#unanswered.delete(turn)
     this.#inFlight--
 
     if (failure && this.#hasQueued()) {

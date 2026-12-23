@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { Vault } from '../../core/vault'
 import type { VaultIndex } from '../../core/model/types'
+import { drafts } from '../editor/drafts'
 
 /**
  * Opens the vault once for the whole application and makes it available.
@@ -64,7 +65,11 @@ export function VaultProvider({
 
   const unlock = useCallback(async (passphrase: string) => {
     try {
-      setState({ status: 'ready', vault: await Vault.unlock(passphrase) })
+      const vault = await Vault.unlock(passphrase)
+      // Before anything reads a page: what was typed and could not be saved
+      // when the notebook locked goes in first.
+      drafts.saveIn(vault)
+      setState({ status: 'ready', vault })
     } catch (cause) {
       setState({ status: 'locked', error: cause instanceof Error ? cause.message : String(cause) })
     }
@@ -91,6 +96,7 @@ export function VaultProvider({
           vault.close()
           return
         }
+        drafts.saveIn(vault)
         setState({ status: 'ready', vault })
       })
       .catch((error: unknown) => {
@@ -140,6 +146,8 @@ export function VaultProvider({
     }
   }, [vault])
 
+  useSavingOnTheWayOut()
+
   const controls = useMemo<LockControls>(() => ({ unlock, lock }), [unlock, lock])
   const lockable = state.status === 'ready' && state.vault.protection.kind === 'passphrase'
   useAutoLock(lockable, lock)
@@ -153,6 +161,40 @@ export function VaultProvider({
       )}
     </LockContext>
   )
+}
+
+/**
+ * Saves at the moments only a browser knows about: the tab goes to the
+ * background or closes, and a pending timer will never fire. When the window is
+ * about to close with something still unsaved, the browser asks before leaving.
+ *
+ * Here rather than in the editor, because a page can be closed, or locked, with
+ * something in it that could not be written yet.
+ */
+function useSavingOnTheWayOut() {
+  useEffect(() => {
+    const onHidden = () => {
+      // `visibilitychange` is the last reliable signal on mobile: `unload`
+      // is not guaranteed there when the system closes the tab.
+      if (document.visibilityState === 'hidden') drafts.flush()
+    }
+    const onPageHide = () => drafts.flush()
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!drafts.unsaved) return
+      // Encrypting and writing takes longer than a closing page is given.
+      drafts.flush()
+      event.preventDefault()
+    }
+
+    document.addEventListener('visibilitychange', onHidden)
+    globalThis.addEventListener('pagehide', onPageHide)
+    globalThis.addEventListener('beforeunload', onBeforeUnload)
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden)
+      globalThis.removeEventListener('pagehide', onPageHide)
+      globalThis.removeEventListener('beforeunload', onBeforeUnload)
+    }
+  }, [])
 }
 
 /**

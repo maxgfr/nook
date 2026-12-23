@@ -202,7 +202,10 @@ re-encrypted under a new key, which is then stored only encrypted under a key
 derived from the passphrase with Argon2id (64 MiB, three passes, via pqbox);
 the old key is destroyed, and the vault locks itself after 15 idle minutes.
 There is no recovery — no server holds a copy — so Nook makes you export before
-it will let you switch.
+it will let you switch. One thing outlives the lock, in the memory of the window
+only: text that could not be written, because the disk was full or another
+window had just changed the passphrase. The lock screen says so, and unlocking
+saves it.
 
 One directive is worth naming, because it looks like a compromise and is not.
 `script-src` allows `'wasm-unsafe-eval'`: Chrome refuses to compile a

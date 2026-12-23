@@ -9,10 +9,10 @@ import { en } from '@blocknote/core/locales'
 import { filterSuggestionItems, type PartialBlock } from '@blocknote/core'
 
 import type { Doc, DocId, JsonValue } from '../../core/model/types'
-import { MINUTE_MS, UNTITLED } from '../../core/model/types'
-import { readSnapshotPolicy } from '../app/snapshots'
+import { UNTITLED } from '../../core/model/types'
 import { ancestorsOf } from '../../core/model/tree'
 import { useVault, useVaultIndex } from '../app/VaultProvider'
+import type { Draft, DraftStatus } from './drafts'
 import { useAutosave, type SaveState } from './useAutosave'
 import { Button, IconButton } from '../design/Button'
 import { Icon } from '../design/Icon'
@@ -52,8 +52,11 @@ export function DocEditor({
   onOpenPages: () => void
 }) {
   const vault = useVault()
+  const { draft, state, error: saveError } = useAutosave(docId)
   const [doc, setDoc] = useState<Doc | null>(null)
   const [error, setError] = useState<Error | null>(null)
+  // Whatever is typed and not stored yet goes on top of what was read.
+  const show = useCallback((stored: Doc) => setDoc(draft.over(stored)), [draft])
 
   useEffect(() => {
     let cancelled = false
@@ -61,7 +64,7 @@ export function DocEditor({
     vault
       .readDoc(docId)
       .then((loaded) => {
-        if (!cancelled) setDoc(loaded)
+        if (!cancelled) show(loaded)
       })
       .catch((cause: unknown) => {
         if (!cancelled) setError(cause instanceof Error ? cause : new Error(String(cause)))
@@ -70,7 +73,7 @@ export function DocEditor({
     return () => {
       cancelled = true
     }
-  }, [vault, docId])
+  }, [vault, docId, show])
 
   if (error) {
     return (
@@ -87,22 +90,27 @@ export function DocEditor({
     <LoadedEditor
       key={`${doc.id}/${doc.updatedAt}`}
       doc={doc}
+      draft={draft}
+      status={{ state, error: saveError }}
       onOpenPages={onOpenPages}
-      onNewer={setDoc}
+      onNewer={show}
     />
   )
 }
-
-type DocPatch = { title: string; content: JsonValue }
 
 export type { CollectionContent }
 
 function LoadedEditor({
   doc,
+  draft,
+  status: { state, error },
   onOpenPages,
   onNewer,
 }: {
   doc: Doc
+  /** Where what is typed goes, and what is known of it. */
+  draft: Draft
+  status: DraftStatus
   onOpenPages: () => void
   /** Called with the page as another window has just left it. */
   onNewer: (doc: Doc) => void
@@ -111,24 +119,7 @@ function LoadedEditor({
   const index = useVaultIndex()
   const navigate = useNavigate()
 
-  // The policy is read at each save rather than captured once, so changing it
-  // in Settings applies from the next keystroke instead of the next reload.
-  /** The content this editor last loaded or handed over to be saved. */
-  const base = useRef(doc.content)
-  /** Which version of the page the editor is showing, as the index dates it. */
-  const shown = useRef(doc.updatedAt)
-
-  const { state, error, schedule, flush, isUnsaved } = useAutosave<DocPatch>(async (patch) => {
-    const policy = readSnapshotPolicy()
-    const startedFrom = base.current
-    if (patch.content !== undefined) base.current = patch.content
-    const saved = await vault.saveDoc(doc.id, patch, {
-      snapshot: policy.automatic ? 'auto' : 'never',
-      intervalMs: policy.everyMinutes * MINUTE_MS,
-      base: startedFrom,
-    })
-    shown.current = saved.updatedAt
-  })
+  const flush = useCallback(() => draft.flush(), [draft])
 
   const trail = ancestorsOf(index, doc.id)
 
@@ -153,21 +144,21 @@ function LoadedEditor({
    */
   const summary = index.docs[doc.id]
   useEffect(() => {
-    if (state !== 'saved' || !summary || summary.updatedAt === shown.current) return
+    if (state !== 'saved' || !summary || draft.isShowing(summary.updatedAt)) return
     let cancelled = false
     void vault.readDoc(doc.id).then(
       (newer) => {
-        if (cancelled || isUnsaved()) return
-        shown.current = newer.updatedAt
-        const same = JSON.stringify(newer.content) === JSON.stringify(base.current)
-        if (!same || newer.title !== title) onNewer(newer)
+        if (cancelled || draft.unsaved) return
+        const same = draft.holdsTextOf(newer) && newer.title === title
+        if (same) draft.over(newer)
+        else onNewer(newer)
       },
       () => undefined,
     )
     return () => {
       cancelled = true
     }
-  }, [vault, doc.id, summary, state, title, isUnsaved, onNewer])
+  }, [vault, doc.id, summary, state, title, draft, onNewer])
 
   /**
    * The editor lives in `RichTextBody`, and the button that exports it lives up
@@ -277,7 +268,7 @@ function LoadedEditor({
             value={title}
             onChange={(event) => {
               setTitle(event.target.value)
-              schedule({ title: event.target.value })
+              draft.schedule({ title: event.target.value })
             }}
             placeholder={UNTITLED}
             aria-label="Page title"
@@ -287,7 +278,7 @@ function LoadedEditor({
           {isCollection(doc.content) ? (
             <CollectionBody
               initial={doc.content}
-              onChange={(next) => schedule({ content: next as unknown as JsonValue })}
+              onChange={(next) => draft.schedule({ content: next as unknown as JsonValue })}
             />
           ) : (
             // Seeds the chain of embedded pages with this one, so a page that
@@ -298,7 +289,7 @@ function LoadedEditor({
                 docId={doc.id}
                 content={doc.content}
                 title={title}
-                onChange={(content) => schedule({ content })}
+                onChange={(content) => draft.schedule({ content })}
                 registerExport={registerExport}
               />
             </EmbedChain>
