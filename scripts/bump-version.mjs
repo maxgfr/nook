@@ -99,6 +99,21 @@ export function nextVersion(current, messages) {
 }
 
 /**
+ * The first version from `version` on whose tag nobody has taken.
+ *
+ * A tag can exist without its commit on `main`: an interrupted publication left
+ * `v0.4.0` like that. A published tag is not moved, so its number is spent, and
+ * asking for it again would stop every publication after it.
+ */
+export function freeVersion(version, tags) {
+  const taken = new Set(tags)
+  const [major, minor, first] = version.split('.').map(Number)
+  let patch = first
+  while (taken.has(`v${major}.${minor}.${patch}`)) patch += 1
+  return `${major}.${minor}.${patch}`
+}
+
+/**
  * Substitutes the one value, rather than re-serialising the file.
  *
  * `JSON.parse` followed by `JSON.stringify` would reformat key order, spacing
@@ -145,7 +160,8 @@ function main() {
 
   const tag = lastTag()
   const messages = commitsSince(tag)
-  const next = nextVersion(current, messages)
+  const wanted = nextVersion(current, messages)
+  const next = wanted && freeVersion(wanted, git('tag --list "v*"').split('\n'))
 
   const since = tag ? `since ${tag}` : 'in the whole history (no release tag yet)'
 

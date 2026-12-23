@@ -76,9 +76,10 @@ jobs:
           # after the fact that this push triggers no workflow.
           git commit -am "chore(release): $version"
           git tag -a "v$version" -m "$version"
-          # Both refs in one call: a tag without its commit, or the reverse,
-          # would leave the next run measuring from the wrong place.
-          git push origin "HEAD:${GITHUB_REF_NAME}" "v$version"
+          # Both refs or neither: a tag without its commit, or the reverse,
+          # would leave the next run measuring from the wrong place. One call is
+          # not enough: without --atomic the tag goes even if main is refused.
+          git push --atomic origin "HEAD:${GITHUB_REF_NAME}" "v$version"
 
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 

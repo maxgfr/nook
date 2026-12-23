@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bumpFor, nextVersion, withVersion } from './bump-version.mjs'
+import { bumpFor, freeVersion, nextVersion, withVersion } from './bump-version.mjs'
 
 /**
  * This arithmetic decides a number that nothing downstream checks: the build
@@ -51,6 +51,17 @@ describe('choosing the next number', () => {
 
   it('refuses a version it cannot reason about', () => {
     expect(() => nextVersion('0.1.0-beta.2', ['fix: a'])).toThrow(/knows how to bump/)
+  })
+})
+
+describe('a number that is already spent', () => {
+  it('keeps a number nobody took', () => {
+    expect(freeVersion('0.4.0', ['v0.3.8', 'v0.4.10', 'v0.14.0', ''])).toBe('0.4.0')
+  })
+
+  it('steps over tags left by a publication that did not reach main', () => {
+    expect(freeVersion('0.4.0', ['v0.3.8', 'v0.4.0'])).toBe('0.4.1')
+    expect(freeVersion('0.4.0', ['v0.4.0', 'v0.4.1', 'v0.4.3'])).toBe('0.4.2')
   })
 })
 
