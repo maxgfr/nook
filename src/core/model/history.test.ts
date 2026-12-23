@@ -113,6 +113,40 @@ describe('keeping a version because someone asked', () => {
   })
 })
 
+describe('what is dropped once the slots are full', () => {
+  const byHand = (count: number) => {
+    let history: Snapshot[] = []
+    for (let index = 0; index < count; index++) {
+      history = snapshotNow(history, [{ text: `mine ${index}` }], at(index)) ?? history
+    }
+    return history
+  }
+  const chosen = (history: readonly Snapshot[]) => history.filter(({ by }) => by === 'hand')
+
+  it('drops what the clock filed before what someone kept', () => {
+    let history = byHand(3)
+    for (let index = 1; index <= HISTORY_LIMIT + 5; index++) {
+      history = nextHistory(history, [{ text: `auto ${index}` }], at(index * 10), EVERY_FIVE_MINUTES)
+    }
+
+    expect(history).toHaveLength(HISTORY_LIMIT)
+    expect(chosen(history)).toHaveLength(3)
+  })
+
+  it('files no guess when every slot holds a version someone kept', () => {
+    const history = byHand(HISTORY_LIMIT)
+    expect(nextHistory(history, [{ text: 'auto' }], at(600), EVERY_FIVE_MINUTES)).toEqual(history)
+  })
+
+  it('still keeps what a restore replaces, and every chosen version', () => {
+    const history = byHand(HISTORY_LIMIT)
+    const after = nextHistory(history, [{ text: 'replaced' }], at(600), { mode: 'always' })
+
+    expect(after[0]?.content).toEqual([{ text: 'replaced' }])
+    expect(chosen(after)).toHaveLength(HISTORY_LIMIT)
+  })
+})
+
 let counter = 0
 const freshVault = () => Vault.open(`nook-history-${++counter}`)
 

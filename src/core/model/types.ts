@@ -118,7 +118,33 @@ export function nextHistory(
   const recent = last !== undefined && now.getTime() - new Date(last.at).getTime() < intervalMs
 
   if (recent && mode !== 'always') return [...history]
-  return [{ at: now.toISOString(), content: supersededContent }, ...history].slice(0, HISTORY_LIMIT)
+
+  // Every slot may hold a version somebody chose. The clock then has nothing
+  // to add: filing its guess would cost one of theirs. A deliberate act still
+  // files what it replaces, even if that makes one more than the limit.
+  const allByHand = history.length >= HISTORY_LIMIT && history.every(isByHand)
+  if (allByHand && mode !== 'always') return [...history]
+  const filed: Snapshot = { at: now.toISOString(), content: supersededContent }
+  return allByHand ? [filed, ...history] : trimmed([filed, ...history])
+}
+
+function isByHand(snapshot: Snapshot): boolean {
+  return snapshot.by === 'hand'
+}
+
+/**
+ * Brings a history back to the limit, newest first.
+ *
+ * The oldest the clock filed goes first, and a version kept by hand only when
+ * nothing else is left to drop: it is the one somebody means to come back to.
+ */
+function trimmed(history: readonly Snapshot[]): Snapshot[] {
+  const kept = [...history]
+  while (kept.length > HISTORY_LIMIT) {
+    const automatic = kept.findLastIndex((snapshot, at) => at > 0 && !isByHand(snapshot))
+    kept.splice(automatic === -1 ? kept.length - 1 : automatic, 1)
+  }
+  return kept
 }
 
 /**
@@ -142,7 +168,7 @@ export function snapshotNow(
   if (history[0] && JSON.stringify(history[0].content) === JSON.stringify(content)) return null
 
   const kept: Snapshot = { at: now.toISOString(), content, by: 'hand' }
-  return [kept, ...history].slice(0, HISTORY_LIMIT)
+  return trimmed([kept, ...history])
 }
 
 /**
