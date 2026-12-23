@@ -31,13 +31,17 @@ import { Icon } from '../design/Icon'
  *
  * Editing is direct. There is no row dialog, because a table where you type
  * into the cell is the reason people reach for a table in the first place.
+ *
+ * Without `onChange` it is only to be read, as when someone opens a database
+ * that was shared with them: the views can still be switched, and every control
+ * that would change something is left out.
  */
 export function CollectionView({
   collection,
   onChange,
 }: {
   collection: CollectionContent
-  onChange: (next: CollectionContent) => void
+  onChange?: (next: CollectionContent) => void
 }) {
   const [viewId, setViewId] = useState(collection.views[0]?.id ?? '')
   const view = collection.views.find((candidate) => candidate.id === viewId) ?? collection.views[0]
@@ -47,13 +51,17 @@ export function CollectionView({
 
   if (!view) return null
 
-  const edit = (rowId: string, propertyId: string, value: Cell) =>
-    onChange(setCell(collection, rowId, propertyId, value))
-
-  const remove = (row: Row) => {
-    setRemoved({ row, at: collection.rows.findIndex((candidate) => candidate.id === row.id) })
-    onChange(removeRow(collection, row.id))
-  }
+  const editing: Editing | null = onChange
+    ? {
+        onEdit: (rowId, propertyId, value) =>
+          onChange(setCell(collection, rowId, propertyId, value)),
+        onRemove: (row) => {
+          setRemoved({ row, at: collection.rows.findIndex((candidate) => candidate.id === row.id) })
+          onChange(removeRow(collection, row.id))
+        },
+        onChange,
+      }
+    : null
 
   return (
     <section className="mt-6">
@@ -78,22 +86,24 @@ export function CollectionView({
           ))}
         </div>
 
-        <div className="flex items-center gap-1">
-          <SortControl collection={collection} view={view} onChange={onChange} />
-          <Button size="sm" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-            New column
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => onChange(addRow(collection, emptyRow(newId, collection.properties)))}
-          >
-            <Icon name="plus" className="size-3.5" />
-            New row
-          </Button>
-        </div>
+        {onChange && (
+          <div className="flex items-center gap-1">
+            <SortControl collection={collection} view={view} onChange={onChange} />
+            <Button size="sm" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+              New column
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => onChange(addRow(collection, emptyRow(newId, collection.properties)))}
+            >
+              <Icon name="plus" className="size-3.5" />
+              New row
+            </Button>
+          </div>
+        )}
       </div>
 
-      {adding && (
+      {adding && onChange && (
         <NewColumn
           onAdd={(property) => {
             onChange(addProperty(collection, property))
@@ -102,21 +112,13 @@ export function CollectionView({
         />
       )}
 
-      {view.kind === 'table' && (
-        <TableView
-          collection={collection}
-          view={view}
-          onEdit={edit}
-          onRemove={remove}
-          onChange={onChange}
-        />
-      )}
-      {view.kind === 'board' && <BoardView collection={collection} view={view} onEdit={edit} />}
+      {view.kind === 'table' && <TableView collection={collection} view={view} editing={editing} />}
+      {view.kind === 'board' && <BoardView collection={collection} view={view} editing={editing} />}
       {view.kind === 'calendar' && <CalendarView collection={collection} view={view} />}
 
       {/* Always there, so a screen reader announces what appears inside it. */}
       <p role="status" className="mt-2 flex items-center gap-1 text-xs text-ink-muted">
-        {removed && (
+        {removed && onChange && (
           <>
             Row deleted.
             <Button
@@ -133,6 +135,13 @@ export function CollectionView({
       </p>
     </section>
   )
+}
+
+/** What can be done to the rows, where they can be changed at all. */
+type Editing = {
+  readonly onEdit: (rowId: string, propertyId: string, value: Cell) => void
+  readonly onRemove: (row: Row) => void
+  readonly onChange: (next: CollectionContent) => void
 }
 
 function SortControl({
@@ -182,19 +191,15 @@ function SortControl({
 function TableView({
   collection,
   view,
-  onEdit,
-  onRemove,
-  onChange,
+  editing,
 }: {
   collection: CollectionContent
   view: View
-  onEdit: (rowId: string, propertyId: string, value: Cell) => void
-  onRemove: (row: Row) => void
-  onChange: (next: CollectionContent) => void
+  editing: Editing | null
 }) {
   const rows = visibleRows(collection, view)
 
-  if (rows.length === 0) return <EmptyTable />
+  if (rows.length === 0) return <EmptyTable readOnly={editing === null} />
 
   return (
     // The table can be wider than the reading column; it scrolls inside its
@@ -212,18 +217,20 @@ function TableView({
                 <span className="flex items-center justify-between gap-1">
                   {property.name}
                   {/* The first column is the row's name everywhere else. */}
-                  {at > 0 && (
+                  {at > 0 && editing && (
                     <DeleteColumn
                       name={property.name}
-                      onDelete={() => onChange(removeProperty(collection, property.id))}
+                      onDelete={() => editing.onChange(removeProperty(collection, property.id))}
                     />
                   )}
                 </span>
               </th>
             ))}
-            <th className="border-b border-line px-2 py-1.5">
-              <span className="sr-only">Actions</span>
-            </th>
+            {editing && (
+              <th className="border-b border-line px-2 py-1.5">
+                <span className="sr-only">Actions</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -231,20 +238,18 @@ function TableView({
             <tr key={row.id} className="group">
               {collection.properties.map((property) => (
                 <td key={property.id} className="border-b border-line p-0 align-middle">
-                  <CellEditor
-                    property={property}
-                    value={row.cells[property.id] ?? null}
-                    onChange={(value) => onEdit(row.id, property.id, value)}
-                  />
+                  <CellBox row={row} property={property} editing={editing} />
                 </td>
               ))}
-              <td className="border-b border-line px-1 text-right">
-                <span className="opacity-0 transition-opacity duration-(--nook-dur-fast) group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
-                  <IconButton label="Delete row" size="sm" onClick={() => onRemove(row)}>
-                    <Icon name="trash" className="size-3.5" />
-                  </IconButton>
-                </span>
-              </td>
+              {editing && (
+                <td className="border-b border-line px-1 text-right">
+                  <span className="opacity-0 transition-opacity duration-(--nook-dur-fast) group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
+                    <IconButton label="Delete row" size="sm" onClick={() => editing.onRemove(row)}>
+                      <Icon name="trash" className="size-3.5" />
+                    </IconButton>
+                  </span>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -348,11 +353,11 @@ function DeleteColumn({ name, onDelete }: { name: string; onDelete: () => void }
 function BoardView({
   collection,
   view,
-  onEdit,
+  editing,
 }: {
   collection: CollectionContent
   view: View
-  onEdit: (rowId: string, propertyId: string, value: Cell) => void
+  editing: Editing | null
 }) {
   const groups = groupRows(collection, view)
   const titleProperty = collection.properties[0]
@@ -374,11 +379,7 @@ function BoardView({
                 className="rounded-sm border border-line bg-raised p-2.5 text-sm shadow-menu"
               >
                 {titleProperty ? (
-                  <CellEditor
-                    property={titleProperty}
-                    value={row.cells[titleProperty.id] ?? null}
-                    onChange={(value) => onEdit(row.id, titleProperty.id, value)}
-                  />
+                  <CellBox row={row} property={titleProperty} editing={editing} />
                 ) : null}
                 <CardMeta collection={collection} view={view} row={row} />
               </li>
@@ -520,6 +521,34 @@ function CalendarView({ collection, view }: { collection: CollectionContent; vie
   )
 }
 
+/** One cell: a control where it can be changed, its value where it cannot. */
+function CellBox({
+  row,
+  property,
+  editing,
+}: {
+  row: Row
+  property: Property
+  editing: Editing | null
+}) {
+  const value = row.cells[property.id] ?? null
+
+  if (editing) {
+    return (
+      <CellEditor
+        property={property}
+        value={value}
+        onChange={(next) => editing.onEdit(row.id, property.id, next)}
+      />
+    )
+  }
+  return (
+    <span className="block px-2 py-1.5 text-sm text-ink">
+      {property.type === 'checkbox' ? (value === true ? 'Yes' : 'No') : String(value ?? '—')}
+    </span>
+  )
+}
+
 /**
  * One cell, edited in place.
  *
@@ -589,8 +618,10 @@ function CellEditor({
   )
 }
 
-function EmptyTable() {
+function EmptyTable({ readOnly }: { readOnly: boolean }) {
   return (
-    <p className="mt-6 text-center text-sm text-ink-faint">No rows yet — add one to get started.</p>
+    <p className="mt-6 text-center text-sm text-ink-faint">
+      {readOnly ? 'No rows.' : 'No rows yet — add one to get started.'}
+    </p>
   )
 }

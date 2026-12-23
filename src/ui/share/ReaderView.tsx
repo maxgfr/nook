@@ -7,9 +7,11 @@ import {
   type SharedPage,
 } from '../../core/share'
 import { fromBase64 } from '../../core/base64'
+import { isCollection } from '../../core/model/collection'
 import { UNTITLED } from '../../core/model/types'
 import { useVault } from '../app/VaultProvider'
 import { useNavigate } from '../app/router'
+import { CollectionView } from '../collection/CollectionView'
 import { Button } from '../design/Button'
 import { ReadOnlyBlocks } from '../editor/schema'
 
@@ -206,7 +208,12 @@ export function ReaderView({
 
         <h1 className="text-3xl font-semibold tracking-tight text-ink">{page.title || UNTITLED}</h1>
         <div className="mt-6">
-          <SharedBlocks page={page} />
+          {/* A database is not made of blocks: handed to them, it is a blank page. */}
+          {isCollection(page.content) ? (
+            <CollectionView collection={page.content} />
+          ) : (
+            <SharedBlocks page={page} />
+          )}
         </div>
       </div>
     </div>
