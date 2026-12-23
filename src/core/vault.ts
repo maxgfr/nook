@@ -46,6 +46,7 @@ import {
 import { withVaultLock } from './storage/lock'
 import { surveyStorage, wipeEverything, type StorageSurvey } from './storage/wipe'
 import { fromBase64, toBase64 } from './base64'
+import { checkedExport, renamed } from './exportFile'
 import { referencedBlobIds } from './model/blobs'
 import type { SharedFile } from './share'
 import { buildFacets, type DocFacets } from './model/facets'
@@ -631,9 +632,8 @@ export class Vault {
    *
    * It arrives at the top level with a fresh identifier and no history: it is a
    * new page in this notebook, not a continuation of the sender's. The files
-   * keep the identifiers they had, exactly as an import does — the content
-   * refers to them by those names, and they are drawn from the same space of
-   * random identifiers as everything else.
+   * keep the identifiers they had, exactly as an import does, unless one of
+   * them already names another file here — see `#filesToAdd`.
    */
   adoptShare(page: {
     title: string
@@ -652,25 +652,61 @@ export class Vault {
         order: nextOrder(this.#index, null),
       }
 
-      const writes: BatchEntry[] = [
-        { op: 'put', store: 'docs', key: summary.id, value: { ...summary, content: page.content } },
-      ]
-      for (const file of page.files) {
-        const record: StoredBlob = {
+      const files = await this.#filesToAdd(
+        page.files.map((file) => ({
           id: file.id,
           name: file.name,
           type: file.type,
           bytes: [...fromBase64(file.base64)],
-        }
-        writes.push({ op: 'put', store: 'blobs', key: file.id, value: record })
-      }
+        })),
+      )
+      const content = renamed(page.content, files.names)
 
       await this.#commit(
-        withFacets(upsert(this.#index, summary), summary.id, buildFacets(page.title, page.content)),
-        writes,
+        withFacets(upsert(this.#index, summary), summary.id, buildFacets(page.title, content)),
+        [
+          { op: 'put', store: 'docs', key: summary.id, value: { ...summary, content } },
+          ...files.writes,
+        ],
       )
       return summary
     })
+  }
+
+  /**
+   * Prepares files coming from outside.
+   *
+   * One that is already here is left alone. One whose identifier names a
+   * different file gets a new name rather than taking its place: the pages of
+   * this notebook must not wake up with somebody else's pictures in them.
+   */
+  async #filesToAdd(
+    files: readonly StoredBlob[],
+  ): Promise<{ writes: BatchEntry[]; names: Map<string, string> }> {
+    const writes: BatchEntry[] = []
+    const names = new Map<string, string>()
+    const taken = new Set(await listKeys(this.#db, 'blobs'))
+
+    for (const file of files) {
+      let id = file.id
+      if (taken.has(id)) {
+        const existing = await this.#readBlob(id)
+        if (
+          existing?.type === file.type &&
+          sameBytes(Uint8Array.from(existing.bytes), Uint8Array.from(file.bytes))
+        ) {
+          continue
+        }
+        id = newId()
+        names.set(file.id, id)
+      }
+      taken.add(id)
+      // Passed unsealed: `#commit` encrypts every entry it is given, binding
+      // each to its own store. Sealing here as well produced an envelope
+      // wrapped twice, the outer one bound to the wrong place.
+      writes.push({ op: 'put', store: 'blobs', key: id, value: { ...file, id } })
+    }
+    return { writes, names }
   }
 
   exportAll(): Promise<VaultExport> {
@@ -693,12 +729,9 @@ export class Vault {
     })
   }
 
-  importAll(data: VaultExport, mode: ImportMode): Promise<number> {
+  importAll(file: VaultExport, mode: ImportMode): Promise<number> {
     return this.#serialised(async () => {
-      if (data?.format !== 'nook-export' || data.version !== 1) {
-        throw new Error('This file is not a Nook export this version can read.')
-      }
-
+      const data = checkedExport(file)
       let index = mode === 'replace' ? EMPTY_INDEX : this.#index
       const writes: BatchEntry[] = []
 
@@ -716,23 +749,29 @@ export class Vault {
         remap.set(doc.id, mode === 'merge' && index.docs[doc.id] ? newId() : doc.id)
       }
 
+      // A page that embeds another one must show the copy that came with it.
+      const files = await this.#filesToAdd(data.blobs ?? [])
+      const names = new Map([...files.names, ...remap].filter(([from, to]) => from !== to))
+
       for (const doc of data.docs) {
         const id = remap.get(doc.id) as DocId
         const parentId = doc.parentId === null ? null : (remap.get(doc.parentId) ?? null)
-        const { content, ...rest } = doc
+        // The history goes with the page and stays out of the index, which is
+        // decrypted whole at every start.
+        const { content: raw, history, ...rest } = doc
+        const content = renamed(raw, names)
         const summary: DocSummary = { ...rest, id, parentId }
+        const kept = history?.map((past) => ({ ...past, content: renamed(past.content, names) }))
         index = withFacets(upsert(index, summary), id, buildFacets(summary.title, content))
-        writes.push({ op: 'put', store: 'docs', key: id, value: { ...summary, content } })
+        writes.push({
+          op: 'put',
+          store: 'docs',
+          key: id,
+          value: { ...summary, content, ...(kept ? { history: kept } : {}) },
+        })
       }
 
-      for (const blob of data.blobs ?? []) {
-        // Passed unsealed: `#commit` encrypts every entry it is given, binding
-        // each to its own store. Sealing here as well produced an envelope
-        // wrapped twice, the outer one bound to the wrong place.
-        writes.push({ op: 'put', store: 'blobs', key: blob.id, value: blob })
-      }
-
-      await this.#commit(index, writes)
+      await this.#commit(index, [...writes, ...files.writes])
       return data.docs.length
     })
   }

@@ -676,6 +676,104 @@ describe('writes during a change of protection', () => {
   }, 30_000)
 })
 
+describe('importing what may be damaged or already here', () => {
+  const date = '2026-08-04T10:00:00.000Z'
+  const page = (id: string, more: object = {}) => ({
+    id,
+    parentId: null,
+    title: id,
+    icon: null,
+    createdAt: date,
+    updatedAt: date,
+    order: 0,
+    content: [],
+    ...more,
+  })
+  const file = (docs: unknown[], blobs: unknown[] = []) =>
+    ({ format: 'nook-export', version: 1, exportedAt: date, docs, blobs }) as never
+
+  it('shows two pages that are each inside the other', async () => {
+    const vault = await freshVault()
+    await vault.importAll(
+      file([page('a', { parentId: 'b' }), page('b', { parentId: 'a' })]),
+      'merge',
+    )
+
+    const shown = vault.children(null).flatMap((top) => [top, ...vault.children(top.id)])
+    expect(shown.map((doc) => doc.id).toSorted()).toEqual(['a', 'b'])
+  })
+
+  it('keeps a page whose details are missing, and still opens the notebook', async () => {
+    const vault = await freshVault()
+    await vault.importAll(file([{ id: 'bare' }]), 'merge')
+
+    // The list sorts by order and date, and shows the title.
+    expect(vault.children(null)[0]).toMatchObject({ title: '', order: 0, icon: null })
+    expect(Number.isNaN(Date.parse(vault.index.docs['bare']?.updatedAt ?? ''))).toBe(false)
+    expect((await vault.readDoc('bare')).content).toEqual([])
+  })
+
+  it('writes nothing at all when a page cannot be read', async () => {
+    const vault = await freshVault()
+    const mine = await vault.createDoc({ title: 'Mine' })
+
+    await expect(vault.importAll(file([page('a'), null]), 'replace')).rejects.toThrow(/damaged/)
+    await expect(vault.importAll(file(null as never), 'replace')).rejects.toThrow(/damaged/)
+    expect(Object.keys(vault.index.docs)).toEqual([mine.id])
+  })
+
+  it('keeps past versions out of the index', async () => {
+    const vault = await freshVault()
+    const history = [{ at: date, content: [{ text: 'before' }] }]
+    await vault.importAll(file([page('a', { history })]), 'merge')
+
+    expect(vault.index.docs['a']).not.toHaveProperty('history')
+    expect(await vault.history('a')).toEqual(history)
+  })
+
+  it('never replaces a picture that is already here', async () => {
+    const vault = await freshVault()
+    const mine = await vault.putBlob({
+      name: 'mine.png',
+      type: 'image/png',
+      bytes: new Uint8Array([1, 2, 3]),
+    })
+    const theirs = { id: mine, name: 'theirs.png', type: 'image/png', bytes: [9, 9] }
+    const content = [{ type: 'image', props: { url: `nook:${mine}` } }]
+
+    await vault.importAll(file([page('a', { content })], [theirs]), 'merge')
+    await vault.adoptShare({
+      title: 'Shared',
+      content,
+      files: [{ id: mine, name: 'theirs.png', type: 'image/png', base64: 'CQk=' }],
+    })
+
+    expect((await vault.readBlob(mine))?.bytes).toEqual([1, 2, 3])
+    for (const { id } of vault.children(null)) {
+      const [block] = (await vault.readDoc(id)).content as { props: { url: string } }[]
+      const shown = await vault.readBlob(block?.props.url.slice('nook:'.length) ?? '')
+      expect(shown?.bytes).toEqual([9, 9])
+    }
+  })
+
+  it('embeds the imported copy of a page, not its namesake', async () => {
+    const vault = await freshVault()
+    const inner = await vault.createDoc({ title: 'Inner' })
+    const outer = await vault.createDoc({ title: 'Outer' })
+    await vault.saveDoc(outer.id, { content: [{ type: 'pageEmbed', props: { docId: inner.id } }] })
+
+    await vault.importAll(await vault.exportAll(), 'merge')
+
+    const copies = Object.values(vault.index.docs).filter(
+      (doc) => doc.id !== inner.id && doc.id !== outer.id,
+    )
+    const copy = (title: string) => copies.find((doc) => doc.title === title)?.id ?? ''
+    expect((await vault.readDoc(copy('Outer'))).content).toEqual([
+      { type: 'pageEmbed', props: { docId: copy('Inner') } },
+    ])
+  })
+})
+
 describe('two windows on one notebook', () => {
   const PASSPHRASE = 'a sentence I will remember'
   const FIRST = [{ type: 'paragraph', text: 'written in the first window' }]

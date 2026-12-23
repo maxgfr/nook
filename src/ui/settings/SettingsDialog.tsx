@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLockControls, useVault, AUTO_LOCK_MINUTES } from '../app/VaultProvider'
 import { MIN_PASSPHRASE_LENGTH } from '../../core/crypto/kdf'
+import { exportParts, parseExport } from '../../core/exportFile'
 import type { StorageSurvey } from '../../core/storage/wipe'
 import { clearAppCache, isEmpty } from '../../core/storage/wipe'
 import { EMBED_PROVIDERS, type WebAccess } from '../../core/policy'
@@ -64,7 +65,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       const data = await vault.exportAll()
       download(
         `nook-${data.exportedAt.slice(0, 10)}.json`,
-        JSON.stringify(data, null, 2),
+        exportParts(data),
         'application/json',
       )
       setExported(true)
@@ -73,8 +74,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
 
   const importFile = (file: File) =>
     run('import', async () => {
-      const parsed: unknown = JSON.parse(await file.text())
-      const count = await vault.importAll(parsed as Parameters<typeof vault.importAll>[0], 'merge')
+      const count = await vault.importAll(parseExport(await file.text()), 'merge')
       return `${count} page(s) imported.`
     })
 
