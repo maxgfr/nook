@@ -51,6 +51,16 @@ describe('the text of an export', () => {
     expect(() => parseExport(half)).toThrow(/not a Nook export, or only a part/)
   })
 
+  it('keeps both of two pages that carry the same identifier', () => {
+    const other = { ...doc, title: 'Another page', content: [{ type: 'paragraph', text: 'other' }] }
+    const back = parseExport(JSON.stringify(exported({ docs: [doc, other, doc] }))).docs
+
+    expect(back.map(({ title }) => title)).toEqual([doc.title, 'Another page'])
+    expect(back[0]?.id).toBe('a')
+    expect(back[1]?.id).not.toBe('a')
+    expect(back[1]?.content).toEqual(other.content)
+  })
+
   it('leaves out a file whose bytes are not bytes', () => {
     const text = JSON.stringify(exported({ blobs: [blob, { ...blob, id: 'x', bytes: [300] }] }))
     expect(parseExport(text).blobs?.map(({ id }) => id)).toEqual(['b'])

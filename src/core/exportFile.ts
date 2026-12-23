@@ -9,7 +9,7 @@
  */
 
 import { BLOB_PREFIX } from './model/blobs'
-import type { Doc, JsonValue, Snapshot } from './model/types'
+import { newId, type Doc, type JsonValue, type Snapshot } from './model/types'
 import type { StoredBlob, VaultExport } from './vault'
 
 export class ImportError extends Error {
@@ -69,7 +69,7 @@ export function checkedExport(data: unknown, now: Date = new Date()): VaultExpor
     }
     const createdAt = dateOr(raw['createdAt'], exportedAt)
     const history = snapshots(raw['history'])
-    docs.set(raw['id'], {
+    const page = {
       id: raw['id'],
       parentId: typeof raw['parentId'] === 'string' ? raw['parentId'] : null,
       title: typeof raw['title'] === 'string' ? raw['title'] : '',
@@ -79,7 +79,14 @@ export function checkedExport(data: unknown, now: Date = new Date()): VaultExpor
       order: typeof raw['order'] === 'number' && Number.isFinite(raw['order']) ? raw['order'] : at,
       content: isRecord(raw['content']) || Array.isArray(raw['content']) ? raw['content'] : [],
       ...(history.length > 0 ? { history } : {}),
-    } as Doc)
+    } as Doc
+    // Two pages under one name, as when two exports were joined by hand. The
+    // first keeps it, because that is the one links and embeds may mean; the
+    // other is still a page someone wrote. Written twice, it is one page.
+    const namesake = docs.get(page.id)
+    if (namesake && JSON.stringify(namesake) === JSON.stringify(page)) return
+    const id = namesake ? newId() : page.id
+    docs.set(id, { ...page, id })
   })
 
   return {
