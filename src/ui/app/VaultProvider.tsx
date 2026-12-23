@@ -149,8 +149,13 @@ export function VaultProvider({
   useSavingOnTheWayOut()
 
   const controls = useMemo<LockControls>(() => ({ unlock, lock }), [unlock, lock])
-  const lockable = state.status === 'ready' && state.vault.protection.kind === 'passphrase'
-  useAutoLock(lockable, lock)
+  // Followed rather than read once: turning the passphrase on or off changes
+  // neither the vault nor anything else this component would redraw for.
+  const protection = useSyncExternalStore(
+    useCallback((onChange: () => void) => vault?.subscribe(onChange) ?? (() => {}), [vault]),
+    () => vault?.protection.kind,
+  )
+  useAutoLock(protection === 'passphrase', lock)
 
   return (
     <LockContext value={controls}>
