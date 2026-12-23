@@ -4,7 +4,7 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: daily
+      interval: weekly
     cooldown:
       default-days: 3
     groups:
@@ -12,6 +12,8 @@ updates:
       blocknote:
         patterns:
           - '@blocknote/*'
+      minor-and-patch:
+        update-types: [minor, patch]
     ignore:
       # From 0.53 on the drag handle and the drag preview that blocknote.css adjusts are placed in
       # another way, 0.57 brings an emoji picker that can fetch from a CDN, and 0.58 renames every
@@ -22,13 +24,16 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: daily
+      interval: weekly
     cooldown:
       default-days: 3
+    groups:
+      actions:
+        patterns: ["*"]
 
   - package-ecosystem: docker
     directory: /
     schedule:
-      interval: daily
+      interval: weekly
     cooldown:
       default-days: 3
