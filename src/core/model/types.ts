@@ -212,6 +212,26 @@ export function newId(): DocId {
 export const UNTITLED = 'Untitled'
 
 /**
+ * What a tree says about itself rather than to a reader.
+ *
+ * Names of fields, not a schema: every block carries a `type` and a colour
+ * called `default`, so without this a search for "text", "left" or "default"
+ * answered with every page there is.
+ */
+const NOT_WRITTEN = new Set([
+  'id',
+  'type',
+  'kind',
+  'docId',
+  'propertyId',
+  'groupBy',
+  'direction',
+  'textColor',
+  'backgroundColor',
+  'textAlignment',
+])
+
+/**
  * Extracts every readable string from a content tree, whatever its shape.
  *
  * Deliberately structural rather than semantic: we harvest every string in
@@ -222,11 +242,14 @@ export function extractText(content: JsonValue): string {
   const parts: string[] = []
   const visit = (node: JsonValue): void => {
     if (typeof node === 'string') {
-      parts.push(node)
+      // The address of a stored picture is not something anyone wrote either.
+      if (!node.startsWith('nook:')) parts.push(node)
     } else if (Array.isArray(node)) {
       for (const child of node) visit(child)
     } else if (node !== null && typeof node === 'object') {
-      for (const child of Object.values(node)) visit(child)
+      for (const [key, child] of Object.entries(node)) {
+        if (!(typeof child === 'string' && NOT_WRITTEN.has(key))) visit(child)
+      }
     }
   }
   visit(content)

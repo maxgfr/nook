@@ -75,6 +75,20 @@ describe('extraction', () => {
   })
 })
 
+describe('what a page is made of', () => {
+  it('is not what it says', () => {
+    const { terms } = buildFacets('Soup', [
+      {
+        id: 'f00d',
+        type: 'paragraph',
+        props: { textColor: 'default', textAlignment: 'left', url: 'nook:beef' },
+        content: [{ type: 'text', text: 'carrots', styles: { bold: true } }],
+      },
+    ])
+    expect(terms).toEqual(['soup', 'carrots'])
+  })
+})
+
 describe('search', () => {
   const index = [
     ['a', 'Product meeting', 'we discussed the quote and the deadline'],
