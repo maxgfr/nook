@@ -69,6 +69,16 @@ describe('rows and columns', () => {
     expect(restoreRow(full, { id: 'b', cells: {} }, 1)).toBe(full)
   })
 
+  it('brings a deleted row back without the values of a column deleted since', () => {
+    const { collection, name, status } = fixture()
+    const row = { id: 'a', cells: { [name]: 'Bread', [status]: 'confidential' } }
+    const without = removeRow(addRow(collection, row), 'a')
+
+    const back = restoreRow(removeProperty(without, status), row, 0)
+
+    expect(back.rows).toEqual([{ id: 'a', cells: { [name]: 'Bread' } }])
+  })
+
   it('adds, edits and removes a row', () => {
     const { collection, name } = fixture()
     const row = emptyRow(nextId, collection.properties)
