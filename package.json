@@ -1,6 +1,6 @@
 {
   "name": "nook",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
   "type": "module",
   "description": "Local-first notes. Your data stays on your machine.",
