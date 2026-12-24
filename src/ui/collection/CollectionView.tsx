@@ -605,7 +605,9 @@ function CellEditor({
   return (
     <input
       type={type}
-      value={value === null || value === undefined ? '' : String(value)}
+      // A number stays one: compared as text, "1.0" would be put back to "1" on
+      // the way to 1.05, and the cell would end up holding 15.
+      value={typeof value === 'number' ? value : String(value ?? '')}
       aria-label={property.name}
       placeholder="—"
       onChange={(event) => {

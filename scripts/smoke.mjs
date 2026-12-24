@@ -819,6 +819,30 @@ try {
   await send('Input.insertText', { text: 'Buy bread' })
   await sleep(1500)
 
+  // Key by key: on its way to 1.05 the field holds "1.0", which is a number too.
+  await clickButton('New column')
+  await sleep(200)
+  await typeKeys('Price')
+  await evaluate(`
+    (() => {
+      const type = document.querySelector('select[aria-label="Type of the new column"]')
+      type.value = 'number'
+      type.dispatchEvent(new Event('change', { bubbles: true }))
+    })()
+  `)
+  await sleep(200)
+  await clickButton('Add column')
+  await sleep(300)
+  const price = `document.querySelector('table input[aria-label="Price"]')`
+  const typed = []
+  for (const amount of ['1.05', '-0.5']) {
+    await evaluate(`${price}.focus(), ${price}.select()`)
+    await typeKeys(amount)
+    typed.push(await evaluate(`${price}.value`))
+  }
+  check('a number is kept as it is typed', typed.join() === '1.05,-0.5', typed.join())
+  await sleep(1200)
+
   await evaluate(
     `[...document.querySelectorAll('nav[aria-label="Pages"] button')].find((b) => ${LABEL}(b) === 'Recipe note').click()`,
   )
