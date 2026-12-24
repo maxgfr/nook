@@ -12,6 +12,7 @@ import {
 import { Vault } from '../../core/vault'
 import type { VaultIndex } from '../../core/model/types'
 import { drafts } from '../editor/drafts'
+import { lockWhenIdle } from './idle'
 
 /**
  * Opens the vault once for the whole application and makes it available.
@@ -203,32 +204,16 @@ function useSavingOnTheWayOut() {
 }
 
 /**
- * Locks the vault after a spell of inactivity.
+ * Locks the vault after a spell of inactivity — see `lockWhenIdle`.
  *
  * Only for passphrase vaults: locking a device-protected vault would ask for a
  * secret that does not exist, which is theatre rather than security.
- *
- * The timer restarts on real input, not on any event — a page scrolling under a
- * cat is not someone still working.
  */
 function useAutoLock(enabled: boolean, lock: () => void) {
-  useEffect(() => {
-    if (!enabled) return
-
-    let timer = setTimeout(lock, AUTO_LOCK_MINUTES * 60_000)
-    const restart = () => {
-      clearTimeout(timer)
-      timer = setTimeout(lock, AUTO_LOCK_MINUTES * 60_000)
-    }
-
-    const events = ['keydown', 'pointerdown'] as const
-    for (const event of events) globalThis.addEventListener(event, restart)
-
-    return () => {
-      clearTimeout(timer)
-      for (const event of events) globalThis.removeEventListener(event, restart)
-    }
-  }, [enabled, lock])
+  useEffect(
+    () => (enabled ? lockWhenIdle(AUTO_LOCK_MINUTES * 60_000, lock) : undefined),
+    [enabled, lock],
+  )
 }
 
 export function useVault(): Vault {
