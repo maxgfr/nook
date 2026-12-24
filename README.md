@@ -15,6 +15,8 @@ Nook is a note-taking tool that runs entirely inside your browser. No account,
 no server, no synchronisation. Your notes are encrypted on your own machine,
 and the page is configured so that no outgoing request is possible at all.
 
+[![Demo: a passphrase opens the notebook, a page with a to-do list is written and linked to another one, the map shows how pages connect, and a search finds a word inside a note](docs/demo.webp)](https://maxgfr.github.io/nook/)
+
 It is a static site on GitHub Pages: the server sends files and never has
 anything to receive back.
 
