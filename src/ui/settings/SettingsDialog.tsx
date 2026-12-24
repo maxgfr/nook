@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLockControls, useVault, AUTO_LOCK_MINUTES } from '../app/VaultProvider'
 import { MIN_PASSPHRASE_LENGTH } from '../../core/crypto/kdf'
-import { exportParts, parseExport } from '../../core/exportFile'
+import { exportParts, readExport } from '../../core/exportFile'
 import { SHARE_FILE_EXTENSION } from '../../core/share'
 import type { StorageSurvey } from '../../core/storage/wipe'
 import { clearAppCache, isEmpty } from '../../core/storage/wipe'
@@ -86,7 +86,7 @@ export function SettingsDialog({
         onOpenShare(await file.text())
         return undefined
       }
-      const count = await vault.importAll(parseExport(await file.text()), 'merge')
+      const count = await vault.importAll(await readExport(file), 'merge')
       return `${count} page(s) imported.`
     })
 

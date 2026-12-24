@@ -47,9 +47,103 @@ export function parseExport(text: string): VaultExport {
   try {
     parsed = JSON.parse(text)
   } catch {
-    throw new ImportError('This file is not a Nook export, or only a part of it was copied.')
+    throw notAnExport()
   }
   return checkedExport(parsed)
+}
+
+/** What reading needs of a `File`. */
+type ExportFile = Pick<Blob, 'size' | 'text' | 'stream'>
+
+/** Well under the longest string of every browser. */
+const ONE_STRING = 2 ** 27
+
+/**
+ * Reads an export back from its file, whatever its size.
+ *
+ * Written in pieces, a large one has to be read in pieces too: asked for more
+ * text than one string can hold, Chrome answers with an empty one, and the
+ * backup looked like a file that is not an export.
+ */
+export async function readExport(file: ExportFile): Promise<VaultExport> {
+  if (file.size <= ONE_STRING) return parseExport(await file.text())
+  try {
+    return checkedExport(await parsedInPieces(file.stream()))
+  } catch (cause) {
+    if (cause instanceof SyntaxError) throw notAnExport()
+    throw cause
+  }
+}
+
+/**
+ * `JSON.parse` for an object holding long lists, one item of them at a time.
+ *
+ * Takes the items out as they go by. What is left is short: the object, with
+ * each list holding only its rank among them.
+ */
+async function parsedInPieces(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<unknown> {
+  const lists: unknown[][] = []
+  let outline = ''
+  let item: string[] = []
+  let depth = 0
+  let inList = false
+  let quoted = false
+  let escaped = false
+
+  const endItem = (end: string) => {
+    const text = [...item, end].join('')
+    item = []
+    if (text.trim() !== '') lists.at(-1)?.push(JSON.parse(text))
+  }
+
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    const text = read.value
+    let from = 0
+    for (let at = 0; at < text.length; at++) {
+      const char = text[at]
+      if (quoted) {
+        if (escaped) escaped = false
+        else if (char === '\\') escaped = true
+        else if (char === '"') quoted = false
+      } else if (char === '"') {
+        quoted = true
+      } else if (char === '{' || char === '[') {
+        depth++
+        if (depth === 2 && char === '[') {
+          outline += `${text.slice(from, at + 1)}${lists.length}`
+          lists.push([])
+          inList = true
+          from = at + 1
+        }
+      } else if (char === '}' || char === ']') {
+        if (inList && depth === 2) {
+          endItem(text.slice(from, at))
+          inList = false
+          from = at
+        }
+        depth--
+      } else if (char === ',' && inList && depth === 2) {
+        endItem(text.slice(from, at))
+        from = at + 1
+      }
+    }
+    if (inList) item.push(text.slice(from))
+    else outline += text.slice(from)
+  }
+
+  const whole: unknown = JSON.parse(outline)
+  if (!isRecord(whole)) return whole
+  return Object.fromEntries(
+    Object.entries(whole).map(([key, value]) => [
+      key,
+      Array.isArray(value) ? lists[value[0] as number] : value,
+    ]),
+  )
+}
+
+function notAnExport(): ImportError {
+  return new ImportError('This file is not a Nook export, or only a part of it was copied.')
 }
 
 /** Presents an export in the shape the vault expects, or refuses it. */
