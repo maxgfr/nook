@@ -512,6 +512,31 @@ describe('files', () => {
     expect(new Set(left)).toEqual(new Set([shared, kept, spare]))
   })
 
+  it('names the files no page shows any more, and deletes them only when told to', async () => {
+    const vault = await freshVault()
+    const put = (name: string) => vault.putBlob({ name, type: 'image/png', bytes })
+    const [now, past, left, claimed] = [
+      await put('now.png'),
+      await put('past.png'),
+      await put('left.png'),
+      await put('claimed.png'),
+    ]
+    const page = await vault.createDoc({ title: 'Page' })
+    await vault.saveDoc(page.id, { content: [image(past)] })
+    await vault.saveDoc(page.id, { content: [image(now)] }, { snapshot: 'always' })
+
+    expect(new Set((await vault.unusedFiles()).map(({ name }) => name))).toEqual(
+      new Set(['left.png', 'claimed.png']),
+    )
+    expect((await vault.exportAll()).blobs).toHaveLength(4)
+
+    // A page shows one of them again before the answer comes.
+    await vault.saveDoc(page.id, { content: [image(now), image(claimed)] })
+    expect(await vault.deleteUnusedFiles([now, past, left, claimed])).toBe(1)
+    const kept = (await vault.exportAll()).blobs?.map(({ id }) => id)
+    expect(new Set(kept)).toEqual(new Set([now, past, claimed]))
+  })
+
   it('re-encrypts files when the protection changes', async () => {
     const name = `nook-vault-files-rotate-${++counter}`
     const vault = await Vault.open(name)

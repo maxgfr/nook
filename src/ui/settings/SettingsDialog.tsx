@@ -48,6 +48,9 @@ export function SettingsDialog({
   const [passphrase, setPassphrase] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [exported, setExported] = useState(false)
+  /** Files the last export held that no page shows, and whether deleting them is being confirmed. */
+  const [unused, setUnused] = useState<readonly { id: string; name: string }[]>([])
+  const [confirmingUnused, setConfirmingUnused] = useState(false)
   const [wipeWord, setWipeWord] = useState('')
   const [remaining, setRemaining] = useState<StorageSurvey | null>(null)
 
@@ -80,6 +83,8 @@ export function SettingsDialog({
       // On a full disk the copy is still worth having, but it is not the whole
       // notebook: neither the message nor the passphrase may take it for one.
       setExported(saved)
+      // What is not saved yet may be what shows them.
+      setUnused(saved ? await vault.unusedFiles() : [])
       return saved
         ? `${data.docs.length} page(s) exported.`
         : `${data.docs.length} page(s) exported, without what you last wrote: it could not be saved yet.`
@@ -238,6 +243,43 @@ export function SettingsDialog({
               />
             </label>
           </div>
+          {unused.length > 0 && (
+            <div className="mt-2">
+              <p className="text-xs text-warning">
+                {unused.length} file(s) in this export belong to no page any more. They were left by
+                pages you deleted or pictures you took out, and are still stored:{' '}
+                {unused.map(({ name }) => name).join(', ')}
+              </p>
+              <Button
+                size="sm"
+                className="mt-2"
+                disabled={busy !== null}
+                onClick={() => setConfirmingUnused(true)}
+              >
+                Delete these files
+              </Button>
+            </div>
+          )}
+          <ConfirmDialog
+            open={confirmingUnused}
+            title={`Delete ${unused.length} file(s)?`}
+            confirmLabel="Delete"
+            onCancel={() => setConfirmingUnused(false)}
+            onConfirm={() => {
+              setConfirmingUnused(false)
+              void run('unused', async () => {
+                if (!(await drafts.flush())) return 'Nothing deleted: a page is not saved yet.'
+                const count = await vault.deleteUnusedFiles(unused.map(({ id }) => id))
+                setUnused([])
+                return `${count} file(s) deleted.`
+              })
+            }}
+          >
+            <p>
+              No page shows them, not even in a kept version. The export you just made still holds
+              them; here they cannot be brought back, not even by undoing in an open page.
+            </p>
+          </ConfirmDialog>
           <p className="mt-2 text-xs text-ink-faint">
             Importing merges into what is already here; pages that would collide are given new
             identifiers rather than overwriting anything. A page someone sent you (

@@ -576,6 +576,43 @@ export class Vault {
     return [...files]
   }
 
+  /**
+   * The stored files no page shows, now or in a kept version. Pages deleted
+   * before `deleteDoc` took their files along left theirs, and every export
+   * still hands them over. A page that cannot be read makes this fail: what it
+   * shows is unknown.
+   */
+  unusedFiles(): Promise<{ id: string; name: string }[]> {
+    return this.#serialised(async () => {
+      const found = []
+      for (const id of await this.#unusedIds()) {
+        found.push({ id, name: (await this.#readBlob(id))?.name ?? '' })
+      }
+      return found
+    })
+  }
+
+  /** Deletes those of `ids` that no page shows by now; resolves to how many. */
+  deleteUnusedFiles(ids: readonly string[]): Promise<number> {
+    return this.#serialised(async () => {
+      const unused = (await this.#unusedIds()).filter((id) => ids.includes(id))
+      await writeBatch(
+        this.#db,
+        unused.map((key) => ({ op: 'delete', store: 'blobs', key }) as const),
+      )
+      return unused.length
+    })
+  }
+
+  async #unusedIds(): Promise<string[]> {
+    const unused = new Set(await listKeys(this.#db, 'blobs'))
+    for (const id of Object.keys(this.#index.docs)) {
+      if (unused.size === 0) break
+      for (const file of await this.#filesOf(id)) unused.delete(file)
+    }
+    return [...unused]
+  }
+
   async #filesOf(id: DocId): Promise<string[]> {
     const { content, history = [] } = await this.#readDoc(id)
     return referencedBlobIds([content, ...history.map((past) => past.content)])
