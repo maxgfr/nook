@@ -187,8 +187,11 @@ async function check(): Promise<void> {
  */
 export async function checkForUpdate(): Promise<void> {
   if (!registration) return
+  // Announced once, it stays on offer until this window reloads — see `check`.
+  const offered = state === 'ready'
   setState('checking')
   await check()
+  if (offered) setState('ready')
 }
 
 /**

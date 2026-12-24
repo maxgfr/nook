@@ -52,4 +52,16 @@ describe('asking for a newer version', () => {
 
     expect(updateState()).toBe('ready')
   })
+  it('still offers the version another window has moved to, when asked', async () => {
+    const { registration, checkForUpdate, updateState } = await installed()
+    registration.waiting = {}
+    await checkForUpdate()
+
+    // The other window reloaded onto it: nothing waits any more, and this one
+    // still runs the old files.
+    registration.waiting = null
+    await checkForUpdate()
+
+    expect(updateState()).toBe('ready')
+  })
 })
