@@ -150,6 +150,18 @@ describe('what is dropped once the slots are full', () => {
     expect(after[0]?.content).toEqual([{ text: 'replaced' }])
     expect(chosen(after)).toHaveLength(HISTORY_LIMIT)
   })
+
+  it('and goes on keeping them through what is written after the restore', () => {
+    let history = nextHistory(byHand(HISTORY_LIMIT), [{ text: 'replaced' }], at(600), {
+      mode: 'always',
+    })
+    history = nextHistory(history, [{ text: 'later' }], at(700), EVERY_FIVE_MINUTES)
+    history = nextHistory(history, [{ text: 'restored over' }], at(800), { mode: 'always' })
+
+    expect(chosen(history)).toHaveLength(HISTORY_LIMIT)
+    expect(history[0]?.content).toEqual([{ text: 'restored over' }])
+    expect(history).toHaveLength(HISTORY_LIMIT + 1)
+  })
 })
 
 let counter = 0

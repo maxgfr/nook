@@ -122,10 +122,11 @@ export function nextHistory(
   // Every slot may hold a version somebody chose. The clock then has nothing
   // to add: filing its guess would cost one of theirs. A deliberate act still
   // files what it replaces, even if that makes one more than the limit.
-  const allByHand = history.length >= HISTORY_LIMIT && history.every(isByHand)
+  const chosen = history.filter(isByHand)
+  const allByHand = chosen.length >= HISTORY_LIMIT
   if (allByHand && mode !== 'always') return [...history]
   const filed: Snapshot = { at: now.toISOString(), content: supersededContent }
-  return allByHand ? [filed, ...history] : trimmed([filed, ...history])
+  return allByHand ? [filed, ...chosen] : trimmed([filed, ...history])
 }
 
 function isByHand(snapshot: Snapshot): boolean {
