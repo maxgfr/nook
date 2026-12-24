@@ -434,6 +434,8 @@ describe('adopting a page someone shared', () => {
   })
 })
 
+const image = (id: string) => ({ type: 'image', props: { url: `nook:${id}` } })
+
 describe('files', () => {
   const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
 
@@ -478,6 +480,36 @@ describe('files', () => {
     // An export that silently dropped the images would look complete and
     // restore a notebook full of holes.
     expect([...((await target.readBlob(id))?.bytes ?? [])]).toEqual([...bytes])
+  })
+
+  it('deletes the files of a deleted page, and none that something else still shows', async () => {
+    const vault = await freshVault()
+    const put = (name: string) => vault.putBlob({ name, type: 'image/png', bytes })
+    const [own, below, past, shared, kept, spare] = [
+      await put('own.png'),
+      await put('below.png'),
+      await put('past.png'),
+      await put('shared.png'),
+      await put('kept.png'),
+      await put('spare.png'),
+    ]
+    const gone = await vault.createDoc({ title: 'Gone' })
+    const child = await vault.createDoc({ title: 'Inside', parentId: gone.id })
+    await vault.saveDoc(gone.id, { content: [image(past)] })
+    await vault.saveDoc(
+      gone.id,
+      { content: [image(own), image(shared), image(kept)] },
+      { snapshot: 'always' },
+    )
+    await vault.saveDoc(child.id, { content: [{ type: 'quote', children: [image(below)] }] })
+    const other = await vault.createDoc({ title: 'Stays' })
+    await vault.saveDoc(other.id, { content: [image(kept)] })
+    await vault.saveDoc(other.id, { content: [image(shared)] }, { snapshot: 'always' })
+
+    await vault.deleteDoc(gone.id)
+
+    const left = (await vault.exportAll()).blobs?.map(({ id }) => id) ?? []
+    expect(new Set(left)).toEqual(new Set([shared, kept, spare]))
   })
 
   it('re-encrypts files when the protection changes', async () => {

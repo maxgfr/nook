@@ -538,18 +538,47 @@ export class Vault {
    * Deletes a document and its whole subtree. Without the cascade, child
    * pages would stay in the database referencing a parent that no longer
    * exists, invisible and never recoverable.
+   *
+   * Their files go too: nothing would show them any more, and every export
+   * would still hand them over.
    */
   deleteDoc(id: DocId): Promise<DocId[]> {
     return this.#serialised(async () => {
       docOrThrow(this.#index, id)
       const removed = [id, ...descendantIdsOf(this.#index, id)]
 
-      await this.#commit(
-        withoutFacets(removeAll(this.#index, removed), removed),
-        removed.map((docId) => ({ op: 'delete', store: 'docs', key: docId }) as const),
-      )
+      const files = await this.#filesOnlyIn(removed)
+      await this.#commit(withoutFacets(removeAll(this.#index, removed), removed), [
+        ...removed.map((key) => ({ op: 'delete', store: 'docs', key }) as const),
+        ...files.map((key) => ({ op: 'delete', store: 'blobs', key }) as const),
+      ])
       return removed
     })
+  }
+
+  /** The files these pages refer to, now or in a kept version, and no other page does. */
+  async #filesOnlyIn(ids: readonly DocId[]): Promise<string[]> {
+    const files = new Set<string>()
+    // One of them that cannot be read must not become impossible to delete.
+    for (const id of ids) {
+      for (const file of await this.#filesOf(id).catch(() => [])) files.add(file)
+    }
+    for (const id of Object.keys(this.#index.docs)) {
+      if (files.size === 0) break
+      if (ids.includes(id)) continue
+      try {
+        for (const file of await this.#filesOf(id)) files.delete(file)
+      } catch {
+        // What this page shows is unknown, so nothing can be said to be unused.
+        return []
+      }
+    }
+    return [...files]
+  }
+
+  async #filesOf(id: DocId): Promise<string[]> {
+    const { content, history = [] } = await this.#readDoc(id)
+    return referencedBlobIds([content, ...history.map((past) => past.content)])
   }
 
   /**
