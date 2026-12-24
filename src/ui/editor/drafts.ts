@@ -181,8 +181,10 @@ export class Drafts {
     return [...this.#pages.values()].some((draft) => draft.unsaved)
   }
 
-  flush(): void {
-    for (const draft of this.#pages.values()) void draft.flush()
+  /** Sends everything that is waiting, and says whether it all reached the disk. */
+  async flush(): Promise<boolean> {
+    const saved = await Promise.all([...this.#pages.values()].map((draft) => draft.flush()))
+    return saved.every(Boolean)
   }
 
   subscribe(listener: () => void): () => void {

@@ -1209,6 +1209,22 @@ try {
     `[...document.querySelectorAll('dialog[open] button')].find((b) => ${LABEL}(b) === 'Close')?.click()`,
   )
 
+  await clickButton('Settings')
+  await sleep(500)
+  await evaluate(
+    `[...document.querySelectorAll('dialog[aria-label="Settings"] button')].find((b) => b.textContent.includes('Export everything')).click()`,
+  )
+  await sleep(1500)
+  check(
+    'an export says when it is without the last words typed',
+    await evaluate(
+      `document.querySelector('dialog[aria-label="Settings"]').innerText.includes('without what you last wrote')`,
+    ),
+  )
+  await evaluate(
+    `[...document.querySelectorAll('dialog[open] button')].find((b) => ${LABEL}(b) === 'Close').click()`,
+  )
+
   // Left with a write that failed, then renamed once there is room again.
   await openPage('Recipe note')
   await fillDisk(false)

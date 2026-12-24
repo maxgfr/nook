@@ -181,13 +181,13 @@ function useSavingOnTheWayOut() {
     const onHidden = () => {
       // `visibilitychange` is the last reliable signal on mobile: `unload`
       // is not guaranteed there when the system closes the tab.
-      if (document.visibilityState === 'hidden') drafts.flush()
+      if (document.visibilityState === 'hidden') void drafts.flush()
     }
-    const onPageHide = () => drafts.flush()
+    const onPageHide = () => void drafts.flush()
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!drafts.unsaved) return
       // Encrypting and writing takes longer than a closing page is given.
-      drafts.flush()
+      void drafts.flush()
       event.preventDefault()
     }
 

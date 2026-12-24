@@ -11,6 +11,7 @@ import { readSnapshotPolicy, writeSnapshotPolicy, type SnapshotPolicy } from '..
 import { readWebAccess, writeWebAccess } from '../app/webAccess'
 import { checkForUpdate, useUpdateState, type UpdateState } from '../app/updates'
 import { describeVersion } from '../app/version'
+import { drafts } from '../editor/drafts'
 import { Button } from '../design/Button'
 import { ConfirmDialog } from '../design/ConfirmDialog'
 import { Switch } from '../design/Switch'
@@ -73,10 +74,15 @@ export function SettingsDialog({
 
   const exportAll = () =>
     run('export', async () => {
+      const saved = await drafts.flush()
       const data = await vault.exportAll()
       download(`nook-${data.exportedAt.slice(0, 10)}.json`, exportParts(data), 'application/json')
-      setExported(true)
-      return `${data.docs.length} page(s) exported.`
+      // On a full disk the copy is still worth having, but it is not the whole
+      // notebook: neither the message nor the passphrase may take it for one.
+      setExported(saved)
+      return saved
+        ? `${data.docs.length} page(s) exported.`
+        : `${data.docs.length} page(s) exported, without what you last wrote: it could not be saved yet.`
     })
 
   const importFile = (file: File) =>

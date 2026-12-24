@@ -124,6 +124,26 @@ describe('what is typed outlives the editor', () => {
     expect(seen).toEqual([[]])
   })
 
+  it('tells an export whether every page has its last words on disk', async () => {
+    const { store, docs } = notebook(page('a'), page('b'))
+    const drafts = new Drafts()
+    drafts.saveIn(store)
+    for (const id of ['a', 'b']) {
+      const draft = drafts.of(id)
+      draft.hold()
+      draft.over(page(id))
+      draft.schedule({ title: 'Just typed' })
+    }
+
+    store.full = true
+    expect(await drafts.flush()).toBe(false)
+
+    store.full = false
+    expect(await drafts.flush()).toBe(true)
+    expect(docs['b']?.title).toBe('Just typed')
+    expect(await drafts.flush()).toBe(true)
+  })
+
   it('forgets a page that was deleted, instead of trying forever', async () => {
     const { store, docs } = notebook(page('a'), page('b'))
     const drafts = new Drafts()
