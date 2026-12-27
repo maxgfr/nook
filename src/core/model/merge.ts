@@ -80,7 +80,8 @@ export function mergePages(
 }
 
 /**
- * The versions either side kept, without those one of them deleted. Over the
+ * The versions either side kept, without those one of them deleted. What both
+ * started from, which the clock filed on each side, is there once. Over the
  * limit, the oldest the clock filed go: never one that somebody asked for.
  */
 function mergeHistory(
@@ -88,9 +89,15 @@ function mergeHistory(
   mine: readonly Snapshot[] = [],
   theirs: readonly Snapshot[] = [],
 ): Snapshot[] {
+  const isFiled = (past: Snapshot) => past.by !== 'hand' && !holds(base, past)
   const kept = [...mine, ...theirs.filter((past) => !holds(mine, past))]
     .filter((past) => (holds(mine, past) && holds(theirs, past)) || !holds(base, past))
     .toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .filter((past, at, all) => {
+      const twin = (one: Snapshot) =>
+        isFiled(one) && holds(mine, one) !== holds(mine, past) && same(one.content, past.content)
+      return !isFiled(past) || !all.slice(0, at).some(twin)
+    })
   while (kept.length > HISTORY_LIMIT) {
     const automatic = kept.findLastIndex(({ by }, at) => at > 0 && by !== 'hand')
     if (automatic === -1) break
@@ -120,7 +127,25 @@ export function mergeContent(
   const blocks = (merged as ClosedBlock[]).map(opened)
   // Moved on one side and changed on the other, a block would be there twice.
   const ids = idsOf(blocks)
-  return new Set(ids).size === ids.length ? blocks : undefined
+  if (new Set(ids).size < ids.length) return undefined
+  const from = ownOf(base)
+  const [here, there] = [ownOf(mine), ownOf(theirs)]
+  return isJoined(from, here, there) || isJoined(from, there, here) ? undefined : blocks
+}
+
+/**
+ * Whether `side` may have joined to the block above it one that `other` has
+ * changed: its text would be there twice.
+ */
+function isJoined(base: OwnFields, side: OwnFields, other: OwnFields): boolean {
+  const differs = (one: OwnFields, id: JsonValue) => !same(one.get(id), base.get(id))
+  let above: JsonValue | undefined
+  for (const id of base.keys()) {
+    if (side.has(id)) above = id
+    else if (above !== undefined && differs(side, above) && other.has(id) && differs(other, id))
+      return true
+  }
+  return false
 }
 
 /**
@@ -152,6 +177,18 @@ function idsOf(blocks: readonly JsonValue[]): JsonValue[] {
     const { id, children } = block as { id?: JsonValue; children?: JsonValue[] }
     return [id ?? null, ...(children ? idsOf(children) : [])]
   })
+}
+
+/** What each block holds, by its id and in their order, without the blocks inside it. */
+type OwnFields = Map<JsonValue, unknown>
+
+function ownOf(blocks: readonly JsonValue[]): OwnFields {
+  return new Map(
+    blocks.flatMap((block) => {
+      const { id, children, ...own } = block as { id?: JsonValue; children?: JsonValue[] }
+      return [[id ?? null, own] as const, ...(children ? ownOf(children) : [])]
+    }),
+  )
 }
 
 const columnOf = (from: CollectionContent, id: string) =>

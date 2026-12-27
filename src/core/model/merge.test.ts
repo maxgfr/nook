@@ -27,6 +27,12 @@ const page = (more: Partial<SyncedPage> = {}): SyncedPage => ({
 
 const BASE = page()
 
+const filed = (minute: number, text = String(minute), by?: 'hand'): Snapshot => ({
+  at: at(minute),
+  content: [block('a', text)],
+  ...(by && { by }),
+})
+
 const table = (cells: string[], color: string): JsonValue => ({
   id: 't',
   type: 'table',
@@ -94,6 +100,27 @@ describe('merging a page', () => {
     expect(merged === undefined || !JSON.stringify(merged).match(/"id":"b".*"id":"b"/)).toBe(true)
   })
 
+  it('never shows twice a paragraph joined to another on one device and changed on the other', () => {
+    const base = [block('a', 'Book '), block('b', 'the train'), block('c', 'Hotel')]
+    const joined = [block('a', 'Book the train'), block('c', 'Hotel')]
+    const changed = [block('a', 'Book '), block('b', 'the train to Porto'), block('c', 'Hotel')]
+    expect(mergeContent(base, joined, changed)).toBeUndefined()
+    expect(mergeContent(base, changed, joined)).toBeUndefined()
+    // Only deleted, it comes back changed, as before
+    const deleted = [block('a', 'Book '), block('c', 'Hotel, two nights')]
+    expect(mergeContent(base, deleted, changed)).toEqual([
+      block('a', 'Book '),
+      block('b', 'the train to Porto'),
+      block('c', 'Hotel, two nights'),
+    ])
+    // Joined, with the other device writing elsewhere
+    const elsewhere = [block('a', 'Book '), block('b', 'the train'), block('c', 'Hotel, one')]
+    expect(mergeContent(base, joined, elsewhere)).toEqual([
+      block('a', 'Book the train'),
+      block('c', 'Hotel, one'),
+    ])
+  })
+
   it('takes a page out of the tree of neither: moved twice, it is where the last one has it', () => {
     const mine = page({ parentId: 'x', order: 3, updatedAt: at(1) })
     const theirs = page({ parentId: 'y', order: 1, updatedAt: at(2) })
@@ -116,6 +143,19 @@ describe('merging a page', () => {
   it('gives back a page only one of them changed, field for field', () => {
     const theirs = page({ title: 'Porto', updatedAt: at(2) })
     expect(mergePages(BASE, BASE, theirs)).toBe(theirs)
+  })
+
+  it('keeps once the version that both devices filed of the page they started from', () => {
+    const old = Array.from({ length: HISTORY_LIMIT }, (_, i) => filed(HISTORY_LIMIT - i))
+    const base = page({ history: old })
+    const side = (minute: number, by?: 'hand') =>
+      page({ history: [filed(minute, 'before', by), ...old.slice(0, -1)], updatedAt: at(minute) })
+    const merged = mergePages(base, side(40), side(45))?.history
+    expect(merged).toEqual([filed(45, 'before'), ...old.slice(0, -1)])
+    expect(mergePages(base, side(45), side(40))?.history).toEqual(merged)
+    // Asked for, it stays
+    const asked = mergePages(base, side(40, 'hand'), side(45))?.history
+    expect(asked?.slice(0, 2)).toEqual([filed(45, 'before'), filed(40, 'before', 'hand')])
   })
 
   it('keeps the versions of both, without those one of them deleted', () => {

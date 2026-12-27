@@ -235,6 +235,11 @@ export class Vault {
   readonly #files = new Map<string, SyncedPage | SyncedFile>()
   /** Pages deleted from this window: what was still typed in one goes with it. */
   readonly #deleted = new Set<DocId>()
+  /**
+   * Whether the sync still has another version of a page, to be put back. The
+   * files of that page then stay when it is deleted.
+   */
+  isSetAside: (id: DocId) => boolean = () => false
   /** Tail of the queue every key-using operation joins — see `#serialised`. */
   #queue: Promise<void> = Promise.resolve()
   /** Keys whose bytes have been zeroed. Using one is a bug, and fails loudly. */
@@ -612,7 +617,7 @@ export class Vault {
       docOrThrow(this.#index, id)
       const removed = [id, ...descendantIdsOf(this.#index, id)]
 
-      const files = await this.#filesOnlyIn(removed)
+      const files = await this.#filesOnlyIn(removed.filter((page) => !this.isSetAside(page)))
       for (const page of removed) this.#deleted.add(page)
       await this.#commit(withoutFacets(removeAll(this.#index, removed), removed), [
         ...removed.map((key) => ({ op: 'delete', store: 'docs', key }) as const),

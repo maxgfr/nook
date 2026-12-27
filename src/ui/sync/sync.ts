@@ -13,6 +13,7 @@ import { mergeContent, mergePages } from '../../core/model/merge'
 import {
   fileKey,
   isReadable,
+  pageKey,
   placeOf,
   type SyncedFile,
   type SyncedPage,
@@ -41,6 +42,19 @@ const refused = new Set<string>()
  * deleted there either: the next one brings them.
  */
 const awaited = new Set<string>()
+
+/**
+ * Asks the other windows to save what is typed in them. A page to be deleted
+ * where somebody is typing has then changed: it stays, with its pictures.
+ */
+const typing = new BroadcastChannel('nook.typing')
+typing.addEventListener('message', () => {
+  if (openVault()) void drafts.flush()
+})
+// Node keeps a process alive for an open channel.
+;(typing as { unref?: () => void }).unref?.()
+/** The time they take to do it. */
+const SAVING_MS = 300
 
 function filesOf(put: SyncedRecords): string[] {
   const texts = [...put.values()].flatMap((page) =>
@@ -85,6 +99,12 @@ export function adapterOf(vault: Vault): Adapter {
       const touched = new Set([...given.keys(), ...remove].map((key) => placeOf(key)?.id ?? ''))
       // A page being typed in may be about to show a file that is to be deleted.
       const anyPage = remove.some((key) => placeOf(key)?.kind === 'file')
+      if (remove.some((key) => placeOf(key)?.kind === 'page')) {
+        // A BroadcastChannel only reaches this origin: it has no target to name.
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin
+        typing.postMessage('save')
+        await new Promise((resolve) => setTimeout(resolve, SAVING_MS))
+      }
       const outcome = await vault.writeSynced(
         { put: given satisfies SyncedRecords, remove, expected },
         () => {
@@ -138,8 +158,10 @@ export function getKeep({ anew = false } = {}): Promise<Keep> {
       refused.clear()
       if (awaited.size === 0) return
       awaited.clear()
-      made.changed()
+      // Asked for, and not only said to be needed: the sync may be a manual one.
+      void made.sync()
     })
+    vault.isSetAside = (id) => made.state.aside.some(({ key }) => key === pageKey(id))
     return made
   })
   const mine = { vault, keep }

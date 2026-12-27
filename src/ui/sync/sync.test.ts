@@ -93,6 +93,31 @@ describe('what localkeep is told of the notebook', () => {
     expect([...(await adapter.read()).keys()]).toEqual([])
   })
 
+  it('leaves a page, with its pictures, to another window that is typing in it', async () => {
+    const name = `nook-adapter-${++counter}`
+    const [typing, syncing] = [await Vault.open(name), await Vault.open(name)]
+    const typed = new Drafts()
+    typed.synced = () => true
+    typed.saveIn(typing)
+    const window = new BroadcastChannel('nook.typing')
+    window.addEventListener('message', () => void typed.flush())
+    const file = await typing.putBlob({ name: 'a.png', type: 'image/png', bytes: Uint8Array.of(1) })
+    const { id } = await typing.createDoc({ title: 'Trip' })
+    const image = { type: 'image', props: { url: `nook:${file}` } }
+    await typing.saveDoc(id, { content: [image] })
+    const adapter = adapterOf(syncing)
+    const now = new Map(await adapter.read())
+    const draft = typed.of(id)
+    draft.hold()
+    draft.over(await typing.readDoc(id))
+    draft.schedule({ title: 'Trip to Porto' })
+    expect(await adapter.apply(given([], [pageKey(id), fileKey(file)], now))).toBe(false)
+    const after = await adapter.read()
+    expect(after.get(pageKey(id))).toMatchObject({ title: 'Trip to Porto' })
+    expect(after.has(fileKey(file))).toBe(true)
+    window.close()
+  })
+
   it('asks for the pictures of a page that comes back, instead of deleting them there', async () => {
     const vault = await freshVault()
     drafts.saveIn(vault)

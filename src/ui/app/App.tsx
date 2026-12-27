@@ -253,7 +253,9 @@ function Workspace({
  * **Once per session, and only from the home address.** The guard is not
  * defensive habit: without it, closing a page would be impossible — the moment
  * the address became `#/`, this would put you straight back where you came
- * from. So it runs at startup and then stands aside for good.
+ * from. So it runs at startup and then stands aside for good. While the notebook
+ * is synced, a page named at startup counts too: once another device deletes it,
+ * the screen has to say so.
  *
  * An address naming a page always wins, so a link someone sent, a bookmark, or
  * a reload of the page you are reading all land where they say they will.
@@ -264,7 +266,7 @@ function useResumeLastPage(current: DocId | null, navigate: (id: DocId | null) =
 
   useEffect(() => {
     if (done.current) return
-    done.current = true
+    done.current = current === null || sync.isSetUp()
     if (current !== null) return
 
     const mostRecent = Object.values(index.docs).toSorted((a, b) =>

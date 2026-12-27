@@ -20,7 +20,13 @@ export function dailyNoteTitle(date: Date = new Date()): string {
   return `${year}-${month}-${day}`
 }
 
+/**
+ * Two devices may each have made one before they synced. The first one made is
+ * then the one to open on both, or the day would go on in two pages.
+ */
 export function findDailyNote(index: VaultIndex, date?: Date): DocSummary | undefined {
   const title = normalize(dailyNoteTitle(date))
-  return Object.values(index.docs).find((doc) => normalize(doc.title) === title)
+  return Object.values(index.docs)
+    .filter((doc) => normalize(doc.title) === title)
+    .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))[0]
 }

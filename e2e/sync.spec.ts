@@ -172,7 +172,8 @@ async function textOf(page: Page, title: string) {
 async function openList(page: Page) {
   await page.getByRole('button', { name: 'Pages', exact: true }).first().click()
   const list = page.getByRole('navigation', { name: 'Pages' })
-  await expect(list.getByLabel('Close the page list')).toBeVisible()
+  // It slides in
+  await expect(list.getByLabel('Close the page list')).toBeInViewport({ ratio: 1 })
   while (await list.getByRole('button', { name: 'Expand' }).first().isVisible())
     await list.getByRole('button', { name: 'Expand' }).first().click()
   return list
@@ -211,11 +212,11 @@ async function newPage(page: Page, title: string, text: string) {
   await page.keyboard.type(text)
 }
 
-async function deletePage(page: Page, title: string) {
+async function deletePage(page: Page, title: string, said = 'and on your other devices') {
   const list = await openList(page)
   await list.getByRole('button', { name: `Delete “${title}”` }).click({ force: true })
   const asked = page.getByRole('dialog').filter({ hasText: 'Delete this page?' })
-  await expect(asked).toContainText('and on your other devices')
+  await expect(asked).toContainText(said)
   await asked.getByRole('button', { name: 'Delete' }).click()
   await expect(list.getByRole('button', { name: title, exact: true })).toHaveCount(0)
   await list.getByLabel('Close the page list').click()
@@ -228,6 +229,19 @@ let github: FakeGithub
 test.beforeEach(async ({ context }) => {
   github = fakeGithub()
   await serveGithub(context, github)
+})
+
+test('off, a page deleted in another tab gives way to the last one, also when opened by its address', async ({
+  page,
+}) => {
+  await openOldVault(page)
+  await openPage(page, 'Trip to Porto')
+  await page.reload()
+  await expect(editor(page)).toContainText('Train at ten')
+  const other = await page.context().newPage()
+  await other.goto('/')
+  await deletePage(other, 'Trip to Porto', 'will be deleted permanently')
+  await expect(page.getByLabel('Page title')).toHaveValue('Reading list')
 })
 
 test('off, nothing is asked of the network nor loaded, Settings and its panel included', async ({
@@ -479,8 +493,65 @@ test('a page deleted elsewhere while it is typed in stays, with what is typed', 
   await page.keyboard.type(', car 7')
   await sync(page)
   await sync(phone)
-  for (const p of [page, phone])
+  for (const p of [page, phone]) {
     expect(await textOf(p, 'Trip to Porto')).toMatch(/Train at ten, platform\.+ 3, car 7/)
+    expect((await exported(p)).data.blobs.map(({ name }) => name)).toEqual(['ticket.png'])
+  }
+  await phone.context().close()
+})
+
+test('a version set aside comes back with its picture, after the page was deleted', async ({
+  page,
+  browser,
+}) => {
+  await openOldVault(page)
+  await connect(page)
+  const phone = await secondDevice(browser, page)
+  for (const p of [page, phone]) await openPage(p, 'Trip to Porto')
+  await typeAfter(page, 'Train at ten', ' from the computer')
+  await typeAfter(phone, 'Train at ten', ' from the phone')
+  await sync(page)
+  await sync(phone)
+  await sync(page)
+  await deletePage(page, 'Trip to Porto')
+  await sync(page)
+  await sync(phone)
+  expect(await titles(phone)).toEqual(['Reading list'])
+  await openPanel(page)
+  await panel(page)
+    .getByRole('button', { name: /^Put back Trip to Porto/ })
+    .first()
+    .click()
+  await expect(panel(page).getByRole('status')).toContainText('Put back')
+  await closeSettings(page)
+  await sync(page)
+  await sync(phone)
+  for (const p of [page, phone]) {
+    await openPage(p, 'Trip to Porto')
+    await expect(editor(p).locator('img')).toBeVisible()
+    expect((await exported(p)).data.blobs.map(({ name }) => name)).toEqual(['ticket.png'])
+  }
+  await phone.context().close()
+})
+
+test('a page that comes back brings its picture when the sync is a manual one', async ({
+  page,
+  browser,
+}) => {
+  await openOldVault(page)
+  await connect(page)
+  const phone = await secondDevice(browser, page)
+  await openPanel(page)
+  await panel(page).getByRole('switch').click()
+  await closeSettings(page)
+  await deletePage(page, 'Trip to Porto')
+  await openPage(phone, 'Trip to Porto')
+  await phone.getByLabel('Page title').fill('Porto')
+  await sync(phone)
+  await sync(page)
+  await expect
+    .poll(async () => (await exported(page)).data.blobs.map(({ name }) => name))
+    .toEqual(['ticket.png'])
   await phone.context().close()
 })
 

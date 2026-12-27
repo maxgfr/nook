@@ -265,3 +265,17 @@ describe('the key of what the sync stores here', () => {
     expect(beforeNew).toHaveBeenCalledTimes(1)
   })
 })
+
+it('keeps the files of a deleted page that the sync can still put back', async () => {
+  const vault = await Vault.open(freshName())
+  const file = (name: string) =>
+    vault.putBlob({ name, type: 'image/png', bytes: Uint8Array.of(name.length) })
+  const [kept, gone] = [await file('kept.png'), await file('gone')]
+  const { id } = await vault.createDoc({ title: 'Trip' })
+  const child = await vault.createDoc({ title: 'Budget', parentId: id })
+  await vault.saveDoc(id, { content: [picture(kept)] })
+  await vault.saveDoc(child.id, { content: [picture(gone)] })
+  vault.isSetAside = (page) => page === id
+  await vault.deleteDoc(id)
+  expect([...(await vault.readSynced()).records.keys()]).toEqual([fileKey(kept)])
+})
