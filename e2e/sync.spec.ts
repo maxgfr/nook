@@ -214,7 +214,9 @@ async function newPage(page: Page, title: string, text: string) {
 async function deletePage(page: Page, title: string) {
   const list = await openList(page)
   await list.getByRole('button', { name: `Delete “${title}”` }).click({ force: true })
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+  const asked = page.getByRole('dialog').filter({ hasText: 'Delete this page?' })
+  await expect(asked).toContainText('and on your other devices')
+  await asked.getByRole('button', { name: 'Delete' }).click()
   await expect(list.getByRole('button', { name: title, exact: true })).toHaveCount(0)
   await list.getByLabel('Close the page list').click()
 }
@@ -421,6 +423,8 @@ test('a page deleted elsewhere while it is shown: the screen says so, and it can
   await connect(page)
   const phone = await secondDevice(browser, page)
   await openPage(page, 'Trip to Porto')
+  // Opened again by its own address
+  await page.reload()
   await expect(editor(page)).toContainText('Train at ten')
 
   // Its child goes with it, and the picture nobody shows any more stays out of the way
@@ -445,6 +449,150 @@ test('a page deleted elsewhere while it is shown: the screen says so, and it can
   await sync(phone)
   expect(await titles(phone)).toEqual(['Budget', 'Reading list', 'Trip to Porto'])
   await phone.context().close()
+})
+
+test('a page deleted elsewhere while it is typed in stays, with what is typed', async ({
+  page,
+  browser,
+}) => {
+  await openOldVault(page)
+  await connect(page)
+  const phone = await secondDevice(browser, page)
+  // A window syncs as it opens: before the page is deleted
+  const other = await page.context().newPage()
+  await other.goto('/')
+  await openPage(page, 'Trip to Porto')
+  await deletePage(phone, 'Trip to Porto')
+  await sync(phone)
+  await typeAfter(page, 'Train at ten', ', platform')
+  const progress = { over: false }
+  const syncing = sync(other).finally(() => (progress.over = true))
+  // Never a pause long enough for it to be saved
+  while (!progress.over) {
+    await page.keyboard.type('.')
+    await page.waitForTimeout(100)
+  }
+  await syncing
+  await page.keyboard.type(' 3')
+  await expect(editor(page)).toContainText(/Train at ten, platform\.+ 3/)
+  await stored(page)
+  await page.keyboard.type(', car 7')
+  await sync(page)
+  await sync(phone)
+  for (const p of [page, phone])
+    expect(await textOf(p, 'Trip to Porto')).toMatch(/Train at ten, platform\.+ 3, car 7/)
+  await phone.context().close()
+})
+
+test('a page deleted here and renamed there comes back with its picture', async ({
+  page,
+  browser,
+}) => {
+  await openOldVault(page)
+  await connect(page)
+  const phone = await secondDevice(browser, page)
+  await deletePage(page, 'Trip to Porto')
+  await openPage(phone, 'Trip to Porto')
+  await phone.getByLabel('Page title').fill('Porto')
+  await sync(phone)
+  await sync(page)
+  // Before the phone syncs again: it may never do
+  const tablet = await secondDevice(browser, page)
+  for (const p of [page, tablet])
+    await expect
+      .poll(async () => (await exported(p)).data.blobs.map(({ name }) => name), { timeout: 60_000 })
+      .toEqual(['ticket.png'])
+  await openPage(tablet, 'Porto')
+  await expect(editor(tablet).locator('img')).toBeVisible()
+  await phone.context().close()
+  await tablet.context().close()
+})
+
+test('a page put back on one device replaces what the editor of the other shows', async ({
+  page,
+  browser,
+}) => {
+  await openOldVault(page)
+  await connect(page)
+  const phone = await secondDevice(browser, page)
+  await openPage(page, 'Trip to Porto')
+  await typeAfter(page, 'Train at ten', ', platform 3')
+  await sync(page)
+  await sync(phone)
+  await openPanel(phone)
+  await panel(phone)
+    .getByRole('button', { name: /^Put back Before a sync/ })
+    .first()
+    .click()
+  await expect(panel(phone).getByRole('status')).toContainText('Put back')
+  await closeSettings(phone)
+  await sync(phone)
+  await sync(page)
+  await expect(editor(page)).toContainText('Train at ten')
+  await expect(editor(page)).not.toContainText('platform 3')
+  await phone.context().close()
+})
+
+test('a page is shared as it was when it was decided to share it', async ({ page }) => {
+  await openOldVault(page)
+  await openPage(page, 'Trip to Porto')
+  await page.getByRole('button', { name: /^Share/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Share this page' })
+  await expect(dialog).toBeVisible()
+
+  const other = await page.context().newPage()
+  await other.setViewportSize(page.viewportSize()!)
+  await other.goto('/')
+  await openPage(other, 'Trip to Porto')
+  await typeAfter(other, 'Hotel near', ', code 4711')
+  await stored(other)
+  await expect(editor(page)).toContainText('code 4711')
+
+  await dialog.getByRole('button', { name: 'Prepare it unencrypted' }).click()
+  await other.goto(await dialog.getByLabel('The share link').inputValue())
+  await other.getByRole('button', { name: 'Read it' }).click()
+  await expect(other.getByText('Train at ten')).toBeVisible()
+  await expect(other.getByText('code 4711')).toHaveCount(0)
+})
+
+test('settings of the sync that no longer open are not forgotten unasked', async ({ page }) => {
+  await openOldVault(page)
+  await connect(page)
+  const code = await copySetupCode(page)
+  // What a window of the version before leaves when it changes the passphrase
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const request = indexedDB.open('nook')
+        request.addEventListener('success', () => {
+          const change = request.result.transaction('meta', 'readwrite')
+          const store = change.objectStore('meta')
+          const read = store.get('syncKey')
+          read.addEventListener('success', () => {
+            const envelope = read.result as { ct: Uint8Array }
+            store.put({ ...envelope, ct: envelope.ct.toReversed() }, 'syncKey')
+          })
+          change.addEventListener('complete', () => {
+            request.result.close()
+            resolve()
+          })
+        })
+      }),
+  )
+  await page.reload()
+  await openPage(page, 'Budget')
+  await typeAfter(page, 'See', ' the tickets')
+  await stored(page)
+  expect(await databases(page)).toContain('localkeep:nook')
+  await openSettings(page)
+  const alert = page.getByRole('alert').filter({ hasText: 'The sync has stopped' })
+  await expect(alert).toBeVisible()
+  await expect(panel(page)).toHaveCount(0)
+  await alert.getByRole('button', { name: 'Forget them and start again' }).click()
+  await expect(panel(page).getByText(/^Off\./)).toBeVisible()
+  await expect(alert).toHaveCount(0)
+  await useCode(page, code)
+  expect(await textOf(page, 'Budget')).toContain('the tickets')
 })
 
 test('a page deleted here and written in there is kept, with what was written', async ({
@@ -679,9 +827,11 @@ test('a page that no longer opens here never replaces nor deletes the readable c
   await phone.goto('/')
   await openPanel(phone)
   await syncNow(phone)
-  await expect(
-    phone.getByText(/^1 page\(s\) or file\(s\) of this device cannot be read/),
-  ).toBeVisible()
+  const warning = phone.getByText(/^1 page\(s\) or file\(s\) of this device cannot be read/)
+  await expect(warning).toBeVisible()
+  await closeSettings(phone)
+  await openSettings(phone)
+  await expect(warning).toBeVisible()
   await sync(page)
   expect(await textOf(page, 'Budget')).toContain('See [[Trip to Porto]]')
   await phone.context().close()

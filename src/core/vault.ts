@@ -143,6 +143,11 @@ export type SaveOptions = {
    * device then stays on the page.
    */
   readonly merge?: (base: JsonValue, mine: JsonValue, theirs: JsonValue) => JsonValue | undefined
+  /**
+   * The page as its editor had it. When a sync has deleted it meanwhile, it is
+   * made again from this, with the edit: what was being typed is not lost.
+   */
+  readonly gone?: Doc
 }
 
 /**
@@ -178,6 +183,14 @@ function upgraded(stored: StoredIndex): VaultIndex {
  */
 export class SupersededVaultError extends Error {
   override readonly name = 'SupersededVaultError'
+}
+
+/**
+ * What the sync stores on this device no longer opens: a window still running
+ * an earlier release has changed the passphrase without knowing of it.
+ */
+export class LostSyncKeyError extends Error {
+  override readonly name = 'LostSyncKeyError'
 }
 
 function sameBytes(a: Uint8Array | undefined, b: Uint8Array | undefined): boolean {
@@ -220,6 +233,8 @@ export class Vault {
    * and one is a long list of numbers to parse. What a file holds never changes.
    */
   readonly #files = new Map<string, SyncedPage | SyncedFile>()
+  /** Pages deleted from this window: what was still typed in one goes with it. */
+  readonly #deleted = new Set<DocId>()
   /** Tail of the queue every key-using operation joins — see `#serialised`. */
   #queue: Promise<void> = Promise.resolve()
   /** Keys whose bytes have been zeroed. Using one is a bug, and fails loudly. */
@@ -400,6 +415,8 @@ export class Vault {
       throw new Error(`The content of document "${summary.title || UNTITLED}" cannot be found.`)
     }
     const doc = await openJson<Doc>(this.#liveKey(), stored, docContext(id))
+    // Back since, from a file or a sync.
+    this.#deleted.delete(id)
     // The index is authoritative for metadata: it is what
     // moves and renames update.
     return { ...doc, ...summary }
@@ -423,7 +440,8 @@ export class Vault {
     patch: { title?: string; icon?: string | null; content?: JsonValue },
     options: SaveOptions,
   ): Promise<DocSummary> {
-    const current = await this.#readDoc(id)
+    const again = !this.#index.docs[id] && !this.#deleted.has(id) ? options.gone : undefined
+    const current = again ?? (await this.#readDoc(id))
     const now = new Date()
     const writtenElsewhere =
       options.base !== undefined && JSON.stringify(options.base) !== JSON.stringify(current.content)
@@ -456,11 +474,13 @@ export class Vault {
     }
 
     const { content: _content, history: _history, ...summary } = updated
-    const next = withFacets(
+    const index = withFacets(
       upsert(this.#index, summary),
       id,
       buildFacets(updated.title, updated.content),
     )
+    // Its parent may have been deleted with it.
+    const next = again ? rooted(index) : index
     await this.#commit(next, [{ op: 'put', store: 'docs', key: id, value: updated }])
     return summary
   }
@@ -593,6 +613,7 @@ export class Vault {
       const removed = [id, ...descendantIdsOf(this.#index, id)]
 
       const files = await this.#filesOnlyIn(removed)
+      for (const page of removed) this.#deleted.add(page)
       await this.#commit(withoutFacets(removeAll(this.#index, removed), removed), [
         ...removed.map((key) => ({ op: 'delete', store: 'docs', key }) as const),
         ...files.map((key) => ({ op: 'delete', store: 'blobs', key }) as const),
@@ -645,6 +666,7 @@ export class Vault {
         this.#db,
         unused.map((key) => ({ op: 'delete', store: 'blobs', key }) as const),
       )
+      this.#forgetFiles(unused)
       this.#written()
       return unused.length
     })
@@ -851,6 +873,7 @@ export class Vault {
       if (mode === 'replace') {
         for (const id of Object.keys(this.#index.docs)) {
           writes.push({ op: 'delete', store: 'docs', key: id })
+          this.#deleted.add(id)
         }
       }
 
@@ -1014,6 +1037,13 @@ export class Vault {
     })
   }
 
+  /** The files this notebook has, by the name of their record. */
+  fileKeys(): Promise<Set<string>> {
+    return this.#serialised(
+      async () => new Set((await listKeys(this.#db, 'blobs')).map((id) => fileKey(id))),
+    )
+  }
+
   /**
    * Writes what came from another device, all of it or nothing.
    *
@@ -1062,7 +1092,6 @@ export class Vault {
       const inReach = rooted(index)
       if (!(await this.#commit(inReach, writes, { mayWrite }))) return 'changed'
 
-      for (const id of lost) this.#files.delete(fileKey(id))
       for (const file of files) this.#files.set(fileKey(file.id), file)
       if (files.some(({ id }) => expected.has(fileKey(id)))) this.#tellOthers('files')
       return inReach === index && lost.length === removedFiles.length ? 'written' : 'adjusted'
@@ -1106,12 +1135,17 @@ export class Vault {
    * The key that seals what the sync stores on this device. It follows the
    * notebook from one passphrase to the next, and never leaves it.
    *
-   * @param beforeNew Called when there is none, or when it no longer opens: an
-   *   earlier release changed the passphrase without knowing of it. What was
-   *   sealed with it is lost and has to go first.
+   * @param beforeNew Called when there is none: what is left of an earlier one
+   *   has to go first.
+   * @param anew One that no longer opens is replaced. Not without asking: what
+   *   it sealed, the setup code and the safety copies of this device, goes too.
    */
-  async syncKey(beforeNew: () => Promise<void>): Promise<CryptoKey> {
+  async syncKey(
+    beforeNew: () => Promise<void>,
+    { anew = false }: { anew?: boolean } = {},
+  ): Promise<CryptoKey> {
     let raw = await this.#serialised(() => this.#openSyncKey())
+    if (raw === null && !anew) throw new LostSyncKeyError('The key of the sync does not open.')
     if (!raw) {
       // Outside the lock: a sync in another window may be waiting for it.
       await beforeNew()
@@ -1133,13 +1167,14 @@ export class Vault {
     }
   }
 
-  async #openSyncKey(): Promise<Uint8Array | undefined> {
+  /** `undefined` when there is none, `null` when it does not open. */
+  async #openSyncKey(): Promise<Uint8Array | undefined | null> {
     const stored = await read<Envelope>(this.#db, 'meta', SYNC_KEY)
     if (!stored) return undefined
     try {
       return await open(this.#liveKey(), stored, syncKeyContext())
     } catch (cause) {
-      if (cause instanceof DecryptionError) return undefined
+      if (cause instanceof DecryptionError) return null
       throw cause
     }
   }
@@ -1354,8 +1389,17 @@ export class Vault {
     this.#seen = sealedIndex.ct
     this.#emit()
     this.#tellOthers()
+    this.#forgetFiles(
+      writes.flatMap(({ op, store, key }) => (op === 'delete' && store === 'blobs' ? [key] : [])),
+    )
     if (!synced) this.#written()
     return true
+  }
+
+  /** Deleted, here and for every window: another file may take that name. */
+  #forgetFiles(ids: readonly string[]): void {
+    for (const id of ids) this.#files.delete(fileKey(id))
+    if (ids.length > 0) this.#tellOthers('files')
   }
 
   #written(): void {

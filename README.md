@@ -12,8 +12,8 @@
 ---
 
 Nook is a note-taking tool that runs entirely inside your browser. No account
-and no server. Your notes are encrypted on your own machine, and nothing leaves
-it unless you set up [a storage of your own](#your-own-storage-optional): the
+and no server. Your notes are encrypted on your own machine, and stay there
+unless you set up [a storage of your own](#your-own-storage-optional): the
 page itself is configured so that it cannot make any outgoing request.
 
 [![Demo: a passphrase opens the notebook, a page with a to-do list is written and linked to another one, the map shows how pages connect, and a search finds a word inside a note](docs/demo.webp)](https://nook.maxgfr.fr/)
@@ -172,13 +172,14 @@ devices. Off until you set it up: nothing of it runs before that.
   paragraph, the page written last shows, and the other one can be put back from
   the panel.
 - What one device deletes goes everywhere, unless another one changed it
-  meanwhile: it is kept then. A page whose parent is gone goes to the top of the
+  meanwhile, or is typing in it: it is kept then. A page whose parent is gone goes to the top of the
   list. A picture that a page still shows stays.
 - The sync stops while the notebook is locked. **Erase everything** forgets the
   storage on this device first; the copy there, and your other devices, keep
   theirs.
 - The storage sees an address, dates and the size of the file, never a title. The
-  setup code is all it takes to read the copy: keep it like a passphrase.
+  setup code opens the copy: keep it like a passphrase. With a folder, another
+  device needs that folder too.
 
 The application's `connect-src 'none'` does not change. A hidden frame does the
 sending: `localkeep.html`, a page of this same site, loaded once a storage is set

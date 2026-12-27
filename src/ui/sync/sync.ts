@@ -11,12 +11,14 @@
 import { createKeep, KeepError, type Adapter, type Keep } from 'localkeep'
 import { mergeContent, mergePages } from '../../core/model/merge'
 import {
+  fileKey,
   isReadable,
   placeOf,
   type SyncedFile,
   type SyncedPage,
   type SyncedRecords,
 } from '../../core/model/synced'
+import { referencedBlobIds } from '../../core/model/blobs'
 import { UNTITLED } from '../../core/model/types'
 import type { Vault } from '../../core/vault'
 import { drafts } from '../editor/drafts'
@@ -33,13 +35,27 @@ export const countUnreadable = (): number => unreadable.size
 /** What came and this version cannot show. For one sync: the next may bring what it can. */
 const refused = new Set<string>()
 
+/**
+ * The files of a page that comes back because it was changed elsewhere, after
+ * it was deleted here and they were with it. For one sync, they are not
+ * deleted there either: the next one brings them.
+ */
+const awaited = new Set<string>()
+
+function filesOf(put: SyncedRecords): string[] {
+  const texts = [...put.values()].flatMap((page) =>
+    'content' in page ? [page.content, ...(page.history ?? []).map((past) => past.content)] : [],
+  )
+  return referencedBlobIds(texts).map(fileKey)
+}
+
 export function adapterOf(vault: Vault): Adapter {
   return {
     ...APP,
     // `writeSynced` compares under the lock that every window writes under.
     atomic: true,
     owns: (key) => (refused.has(key) ? undefined : placeOf(key) !== undefined),
-    skip: (key) => unreadable.has(key) || refused.has(key),
+    skip: (key) => unreadable.has(key) || refused.has(key) || awaited.has(key),
     label: (_key, value) => {
       const record = value as SyncedPage | SyncedFile
       return ('bytes' in record ? record.name : record.title) || UNTITLED
@@ -76,8 +92,14 @@ export function adapterOf(vault: Vault): Adapter {
           return !drafts.unsavedIn((id) => anyPage || touched.has(id))
         },
       )
-      if (outcome === 'adjusted') wrote?.()
-      return outcome === 'written'
+      if (outcome === 'changed') return false
+      const missing = filesOf(given).filter((key) => !given.has(key) && !awaited.has(key))
+      const here = missing.length > 0 ? await vault.fileKeys() : new Set()
+      const absent = missing.filter((key) => !here.has(key))
+      for (const key of absent) awaited.add(key)
+      if (outcome === 'written' && absent.length === 0) return true
+      wrote?.()
+      return false
     },
   }
 }
@@ -96,20 +118,27 @@ async function forgetAll(): Promise<void> {
 
 let current: { readonly vault: Vault; readonly keep: Promise<Keep> } | undefined
 
-/** One per window, while the notebook is open. */
-export function getKeep(): Promise<Keep> {
+/**
+ * One per window, while the notebook is open. Rejects with `LostSyncKeyError`
+ * when what this device keeps of the sync no longer opens; `anew` forgets it.
+ */
+export function getKeep({ anew = false } = {}): Promise<Keep> {
   const vault = openVault()
   if (!vault) return Promise.reject(new Error('The notebook is locked.'))
   if (current?.vault === vault) return current.keep
 
-  const keep = vault.syncKey(forgetAll).then((atRest) => {
+  const keep = vault.syncKey(forgetAll, { anew }).then((atRest) => {
     const made = createKeep({
       adapter: adapterOf(vault),
       atRest,
       courier: `${import.meta.env.BASE_URL}localkeep.html`,
     })
     made.subscribe(({ syncing }) => {
-      if (!syncing) refused.clear()
+      if (syncing) return
+      refused.clear()
+      if (awaited.size === 0) return
+      awaited.clear()
+      made.changed()
     })
     return made
   })

@@ -165,6 +165,25 @@ describe('what is typed outlives the editor', () => {
     expect(drafts.unsaved).toBe(false)
   })
 
+  it('still has to show a name given elsewhere, once the text is saved', async () => {
+    const { store, docs } = notebook(page('a'))
+    const drafts = new Drafts()
+    drafts.saveIn(store)
+    const draft = drafts.of('a')
+    draft.hold()
+    draft.over(page('a'))
+    docs['a'] = page('a', { title: 'Named elsewhere', updatedAt: 'later' })
+    draft.schedule({ content: [{ text: 'typed' }] })
+    await drafts.flush()
+    expect(docs['a']).toMatchObject({ title: 'Named elsewhere', content: [{ text: 'typed' }] })
+    expect(draft.isShowing(docs['a']!.updatedAt)).toBe(false)
+
+    draft.over(docs['a']!)
+    draft.schedule({ title: 'Named here' })
+    await drafts.flush()
+    expect(draft.isShowing(docs['a']!.updatedAt)).toBe(true)
+  })
+
   it('shows what another device wrote in the text it has just saved', async () => {
     const { store, docs, saves } = notebook(page('a'))
     const drafts = new Drafts()

@@ -47,6 +47,8 @@ export class Draft {
   #status = SAVED
   /** The content this draft started from, or last handed over to be saved. */
   #base: JsonValue | undefined
+  /** The page as last read or saved, should a sync delete it while it is typed in. */
+  #stored: Doc | undefined
   /** Which stored version the editor is showing, as the index dates it. */
   #showing: string | undefined
 
@@ -80,6 +82,7 @@ export class Draft {
   over(stored: Doc): Doc {
     const waiting = this.#queue.waiting
     this.#showing = stored.updatedAt
+    this.#stored = stored
     if (waiting.content === undefined) this.#base = stored.content
     return { ...stored, ...waiting }
   }
@@ -140,9 +143,18 @@ export class Draft {
     const base = this.#base
     if (patch.content !== undefined) this.#base = patch.content
     try {
-      const saved = await this.#drafts.write(this.id, patch, base)
-      // With something another device wrote in it, the editor has yet to show it.
-      if (saved && !saved.joined) this.#showing = saved.updatedAt
+      const saved = await this.#drafts.write(this.id, patch, base, this.#stored)
+      if (!saved || !this.#stored) return
+      // With something written elsewhere in it, the editor has yet to show it.
+      const { joined, ...summary } = saved
+      const named = patch.title ?? this.#stored.title
+      if (!joined && summary.title === named) this.#showing = summary.updatedAt
+      this.#stored = {
+        ...this.#stored,
+        ...summary,
+        title: named,
+        ...(patch.content === undefined ? {} : { content: patch.content }),
+      }
     } catch (cause) {
       // Not stored after all: the next attempt still starts from what is.
       if (patch.content !== undefined && this.#base === patch.content) this.#base = base
@@ -159,6 +171,8 @@ export class Drafts {
   #store: DraftStore | null = null
   /** Set once the notebook is synced: pages may then change while they are typed in. */
   join: Join | null = null
+  /** Whether the notebook is synced: a page may then be deleted while it is typed in. */
+  synced: () => boolean = () => false
 
   /** The draft of a page: the one it already has, or a new one. */
   of(id: DocId): Draft {
@@ -225,6 +239,7 @@ export class Drafts {
     id: DocId,
     patch: Partial<DocPatch>,
     base: JsonValue | undefined,
+    stored?: Doc,
   ): Promise<(DocSummary & { readonly joined: boolean }) | undefined> {
     const store = this.#store
     if (!store) throw new Error('The notebook is not open.')
@@ -238,6 +253,7 @@ export class Drafts {
         snapshot: policy.automatic ? 'auto' : 'never',
         intervalMs: policy.everyMinutes * MINUTE_MS,
         ...(base === undefined ? {} : { base }),
+        ...(stored && this.synced() ? { gone: stored } : {}),
         ...(join && {
           merge: (from, mine, theirs) => {
             const both = join(from, mine, theirs)
@@ -248,8 +264,8 @@ export class Drafts {
       })
       return { ...saved, joined }
     } catch (cause) {
-      // The page was deleted: there is nowhere left to write, and trying again
-      // would only keep saying so.
+      // The page was deleted, and not by a sync: there is nowhere left to write,
+      // and trying again would only keep saying so.
       if (!store.superseded && !store.index.docs[id]) return undefined
       throw cause
     }

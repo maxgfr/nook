@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fileKey, pageKey, type SyncedChanges, type SyncedPage } from './model/synced'
 import type { JsonValue } from './model/types'
 import { openDatabase, read, readAll, STORES, write, type StoreName } from './storage/idb'
-import { Vault, type VaultExport } from './vault'
+import { LostSyncKeyError, Vault, type VaultExport } from './vault'
 
 let counter = 0
 const freshName = () => `nook-synced-${++counter}`
@@ -163,6 +163,29 @@ describe('what a sync reads and writes', () => {
     expect(await vault.writeSynced(changes(later, [], [fileKey(shown)]))).toBe('adjusted')
   })
 
+  it('reads a file again once another one has taken its place', async () => {
+    const name = freshName()
+    const vault = await Vault.open(name)
+    const other = await Vault.open(name)
+    const trip = await vault.createDoc({ title: 'Trip' })
+    const file = { name: 'a.png', type: 'image/png', bytes: Uint8Array.of(1) }
+    const id = await vault.putBlob(file)
+    await vault.saveDoc(trip.id, { content: [picture(id)] })
+    for (const one of [vault, other]) await one.readSynced()
+    const saved = await vault.exportAll()
+    await vault.deleteDoc(trip.id)
+    const blobs = [{ ...file, id, bytes: [2] }]
+    await vault.importAll({ ...saved, blobs }, 'merge')
+    for (const one of [vault, other])
+      await vi.waitFor(async () =>
+        expect((await one.readSynced()).records.get(fileKey(id))).toMatchObject({
+          bytes: Uint8Array.of(2),
+        }),
+      )
+    vault.close()
+    other.close()
+  })
+
   it('names what no longer opens instead of taking it for deleted', async () => {
     const name = freshName()
     const vault = await Vault.open(name)
@@ -227,7 +250,7 @@ describe('the key of what the sync stores here', () => {
     expect(beforeNew).toHaveBeenCalledTimes(1)
   })
 
-  it('is made again once it no longer opens, after what it sealed was let go of', async () => {
+  it('is made again once it no longer opens, but only when told to let go of what it sealed', async () => {
     const name = freshName()
     const vault = await Vault.open(name)
     const once = await sealed(await vault.syncKey(() => Promise.resolve()))
@@ -236,7 +259,9 @@ describe('the key of what the sync stores here', () => {
     await write(db, 'meta', 'syncKey', { ...envelope, ct: envelope.ct.toReversed() })
     db.close()
     const beforeNew = vi.fn(() => Promise.resolve())
-    expect(await sealed(await vault.syncKey(beforeNew))).not.toBe(once)
+    await expect(vault.syncKey(beforeNew)).rejects.toThrow(LostSyncKeyError)
+    expect(beforeNew).not.toHaveBeenCalled()
+    expect(await sealed(await vault.syncKey(beforeNew, { anew: true }))).not.toBe(once)
     expect(beforeNew).toHaveBeenCalledTimes(1)
   })
 })

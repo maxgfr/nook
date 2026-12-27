@@ -188,9 +188,52 @@ describe('merging a database', () => {
     const filled = database([row('1', { name: 'Maias', pages: 700 })])
     expect(mergeContent(base, without, filled)).toBeUndefined()
   })
+
+  it('keeps deleted a row that another device only took a column from', () => {
+    const rows = [row('1', { name: 'Maias', pages: null }), row('2', { name: 'Os', pages: 9 })]
+    const before = database(rows)
+    const fewerRows = database([])
+    const fewerColumns = database(
+      [row('1', { name: 'Maias' }), row('2', { name: 'Os' })],
+      columns.slice(0, 1),
+    )
+    const both = database([], columns.slice(0, 1))
+    expect(mergeContent(before, fewerRows, fewerColumns)).toEqual(both)
+    expect(mergeContent(before, fewerColumns, fewerRows)).toEqual(both)
+  })
+
+  it('never empties a column renamed on one device and deleted on the other', () => {
+    const before = database([row('1', { name: 'Maias', pages: 700 })])
+    const deleted = database([row('1', { name: 'Maias' })], columns.slice(0, 1))
+    const renamed = database(
+      [row('1', { name: 'Maias', pages: 700 })],
+      [columns[0]!, { ...columns[1]!, name: 'Length' }],
+    )
+    expect(mergeContent(before, deleted, renamed)).toBeUndefined()
+    expect(mergeContent(before, renamed, deleted)).toBeUndefined()
+  })
 })
 
 describe('what comes from another device', () => {
+  it('is refused as a database without what one needs to be shown', () => {
+    const database = {
+      kind: 'collection',
+      properties: [{ id: 'name', name: 'Name', type: 'text', options: [] }],
+      rows: [{ id: '1', cells: { name: 'Maias' } }],
+      views: [{ id: 'v', name: 'Table', kind: 'table', filters: [], sorts: [] }],
+    }
+    expect(isReadable('page/p', { ...page(), content: database })).toBe(true)
+    for (const broken of [
+      { kind: 'collection' },
+      { kind: 'drawing', strokes: [] },
+      ['text'],
+      { ...database, rows: [{ id: '1' }] },
+      { ...database, properties: [{ id: 'name', name: 'Name', type: 'text' }] },
+      { ...database, views: [{ id: 'v', name: 'Table', kind: 'table' }] },
+    ])
+      expect(isReadable('page/p', { ...page(), content: broken })).toBe(false)
+  })
+
   it('names a page and a file, and no other kind', () => {
     expect(placeOf(pageKey('x'))).toEqual({ kind: 'page', id: 'x' })
     expect(placeOf(fileKey('x'))).toEqual({ kind: 'file', id: 'x' })

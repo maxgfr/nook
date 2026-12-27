@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fileKey, pageKey, type SyncedPage } from '../../core/model/synced'
 import { Vault } from '../../core/vault'
-import { drafts } from '../editor/drafts'
+import { Drafts, drafts } from '../editor/drafts'
 import { adapterOf } from './sync'
 
 let counter = 0
@@ -48,6 +48,68 @@ describe('what localkeep is told of the notebook', () => {
     expect(Object.values(vault.index.docs)[0]?.title).toBe('Trip')
     // Neither sent nor taken for deleted during this sync
     expect(adapter.skip?.(key)).toBe(true)
+  })
+
+  it('makes again, with what was being typed, a page that another window synced away', async () => {
+    const name = `nook-adapter-${++counter}`
+    const [typing, syncing] = [await Vault.open(name), await Vault.open(name)]
+    const typed = new Drafts()
+    typed.synced = () => true
+    typed.saveIn(typing)
+    const parent = await typing.createDoc({ title: 'Travel' })
+    const { id } = await typing.createDoc({ title: 'Trip', parentId: parent.id })
+    const draft = typed.of(id)
+    draft.hold()
+    draft.over(await typing.readDoc(id))
+    draft.schedule({ content: [{ type: 'paragraph', content: 'Train' }] })
+    await typed.flush()
+
+    draft.schedule({ title: 'Trip to Porto' })
+    const adapter = adapterOf(syncing)
+    const now = await adapter.read()
+    const gone = [pageKey(id), pageKey(parent.id)]
+    expect(await adapter.apply(given([], gone, new Map(now)))).toBe(true)
+    expect(await typed.flush()).toBe(true)
+    expect((await adapter.read()).get(pageKey(id))).toMatchObject({
+      title: 'Trip to Porto',
+      parentId: null,
+      content: [{ type: 'paragraph', content: 'Train' }],
+    })
+
+    // Deleted here, by whoever is typing: it stays deleted
+    draft.schedule({ title: 'Too late' })
+    await typing.deleteDoc(id)
+    await typed.flush()
+    expect([...(await adapter.read()).keys()]).toEqual([])
+    // Nor is one made again once the sync is off
+    const other = await typing.createDoc({ title: 'Alone' })
+    typed.synced = () => false
+    const alone = typed.of(other.id)
+    alone.hold()
+    alone.over(await typing.readDoc(other.id))
+    alone.schedule({ title: 'Alone, still' })
+    await syncing.deleteDoc(other.id)
+    await typed.flush()
+    expect([...(await adapter.read()).keys()]).toEqual([])
+  })
+
+  it('asks for the pictures of a page that comes back, instead of deleting them there', async () => {
+    const vault = await freshVault()
+    drafts.saveIn(vault)
+    const file = await vault.putBlob({ name: 'a.png', type: 'image/png', bytes: Uint8Array.of(1) })
+    const { id } = await vault.createDoc({ title: 'Trip' })
+    await vault.saveDoc(id, { content: [{ type: 'image', props: { url: `nook:${file}` } }] })
+    const adapter = adapterOf(vault)
+    const page = (await adapter.read()).get(pageKey(id)) as SyncedPage
+    await vault.deleteDoc(id)
+    const wrote = vi.fn()
+    const back = { ...given([[pageKey(id), { ...page, title: 'Porto' }]], [], new Map()), wrote }
+    expect(await adapter.apply(back)).toBe(false)
+    expect(wrote).toHaveBeenCalled()
+    expect(adapter.skip?.(fileKey(file))).toBe(true)
+    // Asked once: a picture that no device has does not make it start again
+    const later = { ...given([[pageKey(id), page]], [], await adapter.read()), wrote }
+    expect(await adapter.apply(later)).toBe(true)
   })
 
   it('writes nothing once it was stopped', async () => {

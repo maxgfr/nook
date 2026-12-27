@@ -1,4 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import {
   VaultProvider,
   useVault,
@@ -20,6 +28,7 @@ import { OpenSettingsContext } from './openSettings'
 import { applyUpdate, useUpdateState } from './updates'
 import { shortcutLabel, useShortcut } from './shortcuts'
 import { sync } from '../sync/switch'
+import { drafts } from '../editor/drafts'
 import { SHARE_FILE_EXTENSION, type SharedPage } from '../../core/share'
 import type { DocId } from '../../core/model/types'
 
@@ -164,7 +173,13 @@ function Workspace({
   // A page deleted in another tab, or a shared address matching nothing:
   // we fall back to the home screen rather than showing an
   // error for an identifier that simply no longer exists.
-  const current = openId && index.docs[openId] ? openId : null
+  // A page a sync took away stays while something typed in it is unsaved: saving
+  // makes it again.
+  const typed = useSyncExternalStore(
+    useCallback((onChange: () => void) => drafts.subscribe(onChange), []),
+    () => drafts.synced() && !index.docs[openId ?? ''] && drafts.unsavedIn((id) => id === openId),
+  )
+  const current = openId && (index.docs[openId] || typed) ? openId : null
 
   useResumeLastPage(current, navigate)
 
@@ -248,8 +263,9 @@ function useResumeLastPage(current: DocId | null, navigate: (id: DocId | null) =
   const done = useRef(false)
 
   useEffect(() => {
-    if (done.current || current !== null) return
+    if (done.current) return
     done.current = true
+    if (current !== null) return
 
     const mostRecent = Object.values(index.docs).toSorted((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt),
@@ -302,8 +318,8 @@ function Welcome({
         </p>
       )}
       <p className="mt-2 max-w-sm text-sm text-ink-muted">
-        Your pages are encrypted and kept on this device. Nothing leaves it unless you set up a
-        storage of your own, and it is then encrypted first.
+        Your pages are encrypted and kept on this device. They leave it only if you share one, or
+        set up a storage of your own, where they go encrypted.
       </p>
       <Button
         tone="primary"

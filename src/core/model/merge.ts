@@ -110,8 +110,8 @@ export function mergeContent(
   if (base === undefined) return undefined
 
   if (isCollection(base) && isCollection(mine) && isCollection(theirs)) {
-    const merged = mergeJson(base, mine, theirs) as CollectionContent | undefined
-    return merged && withoutLostCells(merged)
+    const [from, ...sides] = withoutLostColumns(base, mine, theirs) ?? []
+    return from && (mergeJson(from, sides[0], sides[1]) as JsonValue | undefined)
   }
   if (!Array.isArray(base) || !Array.isArray(mine) || !Array.isArray(theirs)) return undefined
 
@@ -154,19 +154,37 @@ function idsOf(blocks: readonly JsonValue[]): JsonValue[] {
   })
 }
 
+const columnOf = (from: CollectionContent, id: string) =>
+  from.properties.find((column) => column.id === id)
+
 /**
- * Drops the empty cells of a column deleted on the other device. With a value
- * written in it meanwhile, the two changes do not go together.
+ * The three versions without the cells of the columns that one side deleted: a
+ * row that only lost them has not changed. `undefined` when the other side has
+ * written in one of those columns, or renamed it.
  */
-function withoutLostCells(collection: CollectionContent): JsonValue | undefined {
-  const columns = new Set(collection.properties.map(({ id }) => id))
-  const rows = []
-  for (const row of collection.rows) {
-    const cells = Object.entries(row.cells)
-    if (cells.some(([id, cell]) => !columns.has(id) && cell !== null && cell !== '')) {
-      return undefined
+function withoutLostColumns(
+  base: CollectionContent,
+  mine: CollectionContent,
+  theirs: CollectionContent,
+): CollectionContent[] | undefined {
+  const lost = base.properties.filter(({ id }) => !columnOf(mine, id) || !columnOf(theirs, id))
+  const before = new Map(base.rows.map(({ id, cells }) => [id, cells]))
+  for (const { id } of lost) {
+    for (const side of [mine, theirs]) {
+      const column = columnOf(side, id)
+      if (!column) continue
+      const written = side.rows.some(({ id: row, cells: { [id]: cell = null } }) => {
+        return cell !== null && cell !== '' && cell !== before.get(row)?.[id]
+      })
+      if (written || !same(column, columnOf(base, id))) return undefined
     }
-    rows.push({ ...row, cells: Object.fromEntries(cells.filter(([id]) => columns.has(id))) })
   }
-  return { ...collection, rows } as unknown as JsonValue
+  const ids = new Set(lost.map(({ id }) => id))
+  return [base, mine, theirs].map((side) => ({
+    ...side,
+    rows: side.rows.map((row) => ({
+      ...row,
+      cells: Object.fromEntries(Object.entries(row.cells).filter(([id]) => !ids.has(id))),
+    })),
+  }))
 }

@@ -40,6 +40,8 @@ export function ShareDialog({
 }) {
   const vault = useVault()
   const dialog = useRef<HTMLDialogElement>(null)
+  /** The page as it was when it was decided to share it: another window may write in it. */
+  const source = useRef<ReturnType<typeof vault.buildShare>>(undefined)
 
   const [passphrase, setPassphrase] = useState('')
   const [confirmation, setConfirmation] = useState('')
@@ -63,10 +65,14 @@ export function ShareDialog({
       setReady(null)
       setCopied(false)
       setSuggested(false)
+      source.current = vault.buildShare(docId)
+      // Said when the share is prepared.
+      source.current.catch(() => undefined)
       element.showModal()
     }
+    if (!open) source.current = undefined
     if (!open && element.open) element.close()
-  }, [open])
+  }, [open, vault, docId])
 
   /**
    * A passphrase is recommended, not required.
@@ -92,9 +98,9 @@ export function ShareDialog({
     setBusy(true)
     setError(null)
     try {
-      const source = await vault.buildShare(docId)
+      const shared = await (source.current ?? vault.buildShare(docId))
       const page: SharedPage = {
-        ...source,
+        ...shared,
         sharedAt: new Date().toISOString(),
         // Sent as a plain date rather than a moment: the sender picked a day,
         // and pretending to a precision they did not give would be inventing it.
@@ -106,7 +112,7 @@ export function ShareDialog({
       setReady({
         link: fitsInLink(encoded) ? shareLink(encoded) : null,
         file: encoded,
-        title: source.title,
+        title: shared.title,
       })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))

@@ -7,7 +7,8 @@
  * own, under its own passphrase.
  */
 
-import type { Doc, DocId, Point } from './types'
+import { isCollection } from './collection'
+import type { Doc, DocId, JsonValue, Point } from './types'
 
 export type SyncedPage = Doc & { readonly position?: Point }
 
@@ -72,7 +73,23 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isText = (value: unknown): value is string => typeof value === 'string'
 const isNumber = (value: unknown): value is number => Number.isFinite(value)
 const isDate = (value: unknown): boolean => isText(value) && !Number.isNaN(Date.parse(value))
-const isContent = (value: unknown): boolean => isRecord(value) || Array.isArray(value)
+const isList = (value: unknown, ofItems: (item: Record<string, unknown>) => boolean): boolean =>
+  Array.isArray(value) && value.every((item) => isRecord(item) && ofItems(item))
+const isNamed = ({ id, name }: Record<string, unknown>): boolean => isText(id) && isText(name)
+
+/** Blocks of text, or a database: no other content shows anything. */
+const isContent = (value: JsonValue): boolean =>
+  isCollection(value)
+    ? isList(
+        value.properties,
+        (one) => isNamed(one) && isText(one['type']) && Array.isArray(one['options']),
+      ) &&
+      isList(value.rows, ({ id, cells }) => isText(id) && isRecord(cells)) &&
+      isList(
+        value.views,
+        (one) => isNamed(one) && Array.isArray(one['filters']) && Array.isArray(one['sorts']),
+      )
+    : isList(value, () => true)
 
 /**
  * Whether this version of Nook can show what came from another device. One
@@ -92,11 +109,11 @@ export function isReadable(key: string, value: unknown): value is SyncedPage | S
     isDate(createdAt) &&
     isDate(updatedAt) &&
     isNumber(order) &&
-    isContent(content) &&
+    isContent(content as JsonValue) &&
     (history === undefined ||
       (Array.isArray(history) &&
         history.every(
-          (past) => isRecord(past) && isDate(past['at']) && isContent(past['content']),
+          (past) => isRecord(past) && isDate(past['at']) && isContent(past['content'] as JsonValue),
         ))) &&
     (position === undefined ||
       (isRecord(position) && isNumber(position['x']) && isNumber(position['y'])))

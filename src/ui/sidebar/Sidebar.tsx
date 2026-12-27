@@ -6,6 +6,7 @@ import { childrenOf, descendantIdsOf } from '../../core/model/tree'
 import { Button, IconButton } from '../design/Button'
 import { Icon } from '../design/Icon'
 import { ConfirmDialog } from '../design/ConfirmDialog'
+import { sync } from '../sync/switch'
 
 /**
  * The page tree.
@@ -162,7 +163,9 @@ export function Sidebar({
               and the {descendantCount} page{descendantCount > 1 ? 's' : ''} inside it
             </>
           )}{' '}
-          will be deleted permanently. This action cannot be undone.
+          {sync.isSetUp()
+            ? 'will be deleted here, and on your other devices when they sync.'
+            : 'will be deleted permanently. This action cannot be undone.'}
         </p>
       </ConfirmDialog>
     </>

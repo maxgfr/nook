@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { readTheme } from '../app/theme'
 import { Button } from '../design/Button'
+import { LostSyncKeyError } from '../../core/vault'
 import { sync } from './switch'
 
 /**
@@ -10,6 +11,8 @@ import { sync } from './switch'
 export function SyncPanel() {
   const [open, setOpen] = useState(sync.isSetUp)
   const [failed, setFailed] = useState(false)
+  /** What this device keeps of the sync no longer opens: it is not forgotten unasked. */
+  const [lost, setLost] = useState(false)
   /** What does not open on this device, and that the storage does not get. */
   const [leftOut, setLeftOut] = useState(0)
   const parent = useRef<HTMLDivElement>(null)
@@ -30,17 +33,20 @@ export function SyncPanel() {
         files: false,
         ...(theme === 'system' ? {} : { theme }),
       })
-      const leave = keep.subscribe(({ syncing, target }) => {
+      const count = ({ syncing, target }: typeof keep.state) => {
         if (!syncing) setLeftOut(target ? countUnreadable() : 0)
-      })
+      }
+      count(keep.state)
+      const leave = keep.subscribe(count)
       stop = () => {
         unmount()
         leave()
       }
     }
-    show().catch(() => {
+    show().catch((cause: unknown) => {
       if (!active) return
-      setFailed(true)
+      if (cause instanceof LostSyncKeyError) setLost(true)
+      else setFailed(true)
       setOpen(false)
     })
     return () => {
@@ -49,14 +55,37 @@ export function SyncPanel() {
     }
   }, [open])
 
+  const startAgain = async () => {
+    setLost(false)
+    try {
+      await (await sync.load()).getKeep({ anew: true })
+      setOpen(true)
+    } catch {
+      setFailed(true)
+    }
+  }
+
   return (
     <>
       <p>
-        Nothing leaves this device unless you set up a storage of your own: GitHub, GitLab,
-        Codeberg, S3, WebDAV, or a folder of yours, synced by Google Drive or iCloud for example.
-        Your pages are then encrypted first, and your other devices can share them.
+        Your notebook stays on this device unless you set up a storage of your own: GitHub, GitLab,
+        Codeberg, S3, WebDAV, or a folder of yours, synced by Google Drive or iCloud for example. It
+        is then encrypted first, and your other devices can share it.
       </p>
-      {!open && (
+      {lost && (
+        <div role="alert" className="mt-3">
+          <p className="text-warning">
+            The sync has stopped: an older window of Nook changed the passphrase, and what this
+            device kept for the sync no longer opens. Your pages are all here. To go on, forget
+            those settings and the safety copies of this device, then enter your setup code, from
+            your notes or from another device.
+          </p>
+          <Button size="sm" tone="danger" className="mt-3" onClick={() => void startAgain()}>
+            Forget them and start again
+          </Button>
+        </div>
+      )}
+      {!open && !lost && (
         <Button
           size="sm"
           className="mt-3"
@@ -81,8 +110,8 @@ export function SyncPanel() {
       )}
       {open && (
         <p className="mt-2 text-xs text-ink-faint">
-          The setup code is all it takes to read the copy: keep it like a passphrase. The passphrase
-          of this notebook is for this device only.
+          The setup code opens the copy: keep it like a passphrase. With a folder, another device
+          needs that folder too. The passphrase of this notebook is for this device only.
         </p>
       )}
       <div ref={parent} className="mt-3 empty:hidden" />

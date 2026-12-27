@@ -144,8 +144,11 @@ function LoadedEditor({
   // its own.
   const [title, setTitle] = useState(doc.title)
   const [shown, setShown] = useState(doc)
+  // Counted, not dated: a version put back comes with the date it had.
+  const [version, setVersion] = useState(0)
   if (shown !== doc) {
     setShown(doc)
+    setVersion(version + 1)
     setTitle(doc.title)
   }
   const [shareOpen, setShareOpen] = useState(false)
@@ -337,7 +340,7 @@ function LoadedEditor({
             <EmbedChain docId={doc.id}>
               <RichTextBody
                 // A version written elsewhere takes the place of the one shown.
-                key={doc.updatedAt}
+                key={version}
                 docId={doc.id}
                 caretRef={caret}
                 content={doc.content}

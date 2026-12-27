@@ -8,11 +8,14 @@
 
 import { syncSwitch } from 'localkeep/switch'
 import type { Vault } from '../../core/vault'
+import { drafts } from '../editor/drafts'
 
 let loading: Promise<typeof import('./sync')> | undefined
 let open: Vault | null = null
 
 export const sync = syncSwitch('nook', () => (loading = import('./sync')))
+
+drafts.synced = sync.isSetUp
 
 /** The notebook this window has open, `null` behind the lock screen. */
 export const openVault = (): Vault | null => open
