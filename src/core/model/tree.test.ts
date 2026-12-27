@@ -7,6 +7,7 @@ import {
   moveDoc,
   nextOrder,
   removeAll,
+  rooted,
   upsert,
 } from './tree'
 import { EMPTY_INDEX, type DocId, type DocSummary, type VaultIndex } from './types'
@@ -152,6 +153,27 @@ describe('page tree', () => {
       expect(new Set(orders).size).toBe(orders.length)
       expect(ordered[0]?.id).toBe('a')
       expect(ordered.at(-1)?.id).toBe('b')
+    })
+  })
+
+  describe('keeping every page in reach', () => {
+    it('changes nothing when they all are', () => {
+      const index = indexOf(doc('a'), doc('b', 'a'), doc('c', 'b'))
+      expect(rooted(index)).toBe(index)
+    })
+
+    it('brings to the top a page whose parent is gone, with what is inside it', () => {
+      const index = rooted(indexOf(doc('a'), doc('b', 'gone'), doc('c', 'b')))
+      expect(ids(childrenOf(index, null)).toSorted()).toEqual(['a', 'b'])
+      expect(ids(childrenOf(index, 'b'))).toEqual(['c'])
+    })
+
+    it('opens a circle at the same page on every device', () => {
+      const one = rooted(indexOf(doc('a', 'b'), doc('b', 'a'), doc('c', 'a')))
+      const other = rooted(indexOf(doc('c', 'a'), doc('b', 'a'), doc('a', 'b')))
+      expect(one.docs).toEqual(other.docs)
+      expect(ids(childrenOf(one, null))).toHaveLength(1)
+      expect(descendantIdsOf(one, childrenOf(one, null)[0]!.id)).toHaveLength(2)
     })
   })
 })

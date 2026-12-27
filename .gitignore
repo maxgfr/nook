@@ -19,5 +19,9 @@ dev-dist/
 # the user's Downloads folder, which is not somewhere a test gets to write.
 .smoke/
 
+# `pnpm e2e`
+/test-results/
+/playwright-report/
+
 # ultrai18n working state (inventory, batches, rulings)
 .ultrai18n/

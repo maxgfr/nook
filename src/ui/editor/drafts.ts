@@ -29,6 +29,9 @@ import { SaveQueue, type SaveState } from './saveQueue'
 
 export type DocPatch = { title: string; content: JsonValue }
 
+/** Joins two edits of one text, `undefined` when they do not go together. */
+export type Join = (base: JsonValue, mine: JsonValue, theirs: JsonValue) => JsonValue | undefined
+
 /** What a draft needs of a vault. */
 export type DraftStore = Pick<Vault, 'index' | 'saveDoc' | 'superseded'>
 
@@ -138,7 +141,8 @@ export class Draft {
     if (patch.content !== undefined) this.#base = patch.content
     try {
       const saved = await this.#drafts.write(this.id, patch, base)
-      if (saved) this.#showing = saved.updatedAt
+      // With something another device wrote in it, the editor has yet to show it.
+      if (saved && !saved.joined) this.#showing = saved.updatedAt
     } catch (cause) {
       // Not stored after all: the next attempt still starts from what is.
       if (patch.content !== undefined && this.#base === patch.content) this.#base = base
@@ -153,6 +157,8 @@ export class Drafts {
   readonly #open = new Set<Draft>()
   readonly #listeners = new Set<() => void>()
   #store: DraftStore | null = null
+  /** Set once the notebook is synced: pages may then change while they are typed in. */
+  join: Join | null = null
 
   /** The draft of a page: the one it already has, or a new one. */
   of(id: DocId): Draft {
@@ -179,6 +185,11 @@ export class Drafts {
 
   get unsaved(): boolean {
     return [...this.#pages.values()].some((draft) => draft.unsaved)
+  }
+
+  /** The same, for the pages that `concerned` names. */
+  unsavedIn(concerned: (id: DocId) => boolean): boolean {
+    return [...this.#pages.values()].some((draft) => draft.unsaved && concerned(draft.id))
   }
 
   /** Sends everything that is waiting, and says whether it all reached the disk. */
@@ -214,18 +225,28 @@ export class Drafts {
     id: DocId,
     patch: Partial<DocPatch>,
     base: JsonValue | undefined,
-  ): Promise<DocSummary | undefined> {
+  ): Promise<(DocSummary & { readonly joined: boolean }) | undefined> {
     const store = this.#store
     if (!store) throw new Error('The notebook is not open.')
     // Read at each save, so changing it in Settings applies from the next
     // keystroke instead of the next reload.
     const policy = readSnapshotPolicy()
+    const { join } = this
+    let joined = false
     try {
-      return await store.saveDoc(id, patch, {
+      const saved = await store.saveDoc(id, patch, {
         snapshot: policy.automatic ? 'auto' : 'never',
         intervalMs: policy.everyMinutes * MINUTE_MS,
         ...(base === undefined ? {} : { base }),
+        ...(join && {
+          merge: (from, mine, theirs) => {
+            const both = join(from, mine, theirs)
+            joined = both !== undefined
+            return both
+          },
+        }),
       })
+      return { ...saved, joined }
     } catch (cause) {
       // The page was deleted: there is nowhere left to write, and trying again
       // would only keep saying so.

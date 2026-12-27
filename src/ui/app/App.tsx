@@ -19,6 +19,7 @@ import { PageBoundary } from './PageBoundary'
 import { OpenSettingsContext } from './openSettings'
 import { applyUpdate, useUpdateState } from './updates'
 import { shortcutLabel, useShortcut } from './shortcuts'
+import { sync } from '../sync/switch'
 import { SHARE_FILE_EXTENSION, type SharedPage } from '../../core/share'
 import type { DocId } from '../../core/model/types'
 
@@ -197,7 +198,12 @@ function Workspace({
             </OpenSettingsContext>
           </Suspense>
         ) : (
-          <Welcome onOpenPages={() => setPagesOpen(true)} onOpenShare={onOpenShare} />
+          <Welcome
+            // Only a sync takes a page away from under its reader.
+            deleted={openId !== null && sync.isSetUp()}
+            onOpenPages={() => setPagesOpen(true)}
+            onOpenShare={onOpenShare}
+          />
         )}
       </main>
       <BottomBar
@@ -263,9 +269,12 @@ function useResumeLastPage(current: DocId | null, navigate: (id: DocId | null) =
  * the test — on first launch, when you decide whether to trust it.
  */
 function Welcome({
+  deleted,
   onOpenPages,
   onOpenShare,
 }: {
+  /** The address names a page that is no longer in the notebook. */
+  deleted: boolean
   onOpenPages: () => void
   onOpenShare: (text: string) => void
 }) {
@@ -286,9 +295,15 @@ function Welcome({
       </div>
       <Icon name="page" className="size-7 text-ink-faint" />
       <h1 className="mt-4 text-lg font-semibold tracking-tight">No page open</h1>
+      {deleted && (
+        <p role="status" className="mt-2 max-w-sm text-sm text-warning">
+          The page you were on was deleted, here or on another device. In Settings, “Your own
+          storage” can put back what a sync removed.
+        </p>
+      )}
       <p className="mt-2 max-w-sm text-sm text-ink-muted">
-        Your pages are encrypted and kept on this device. Nothing is sent anywhere — the page
-        forbids itself any outgoing request.
+        Your pages are encrypted and kept on this device. Nothing leaves it unless you set up a
+        storage of your own, and it is then encrypted first.
       </p>
       <Button
         tone="primary"

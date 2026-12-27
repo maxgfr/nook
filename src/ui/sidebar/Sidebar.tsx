@@ -36,7 +36,9 @@ export function Sidebar({
   const vault = useVault()
   const index = useVaultIndex()
   const [expanded, setExpanded] = useState<ReadonlySet<DocId>>(new Set())
-  const [pendingDelete, setPendingDelete] = useState<DocSummary | null>(null)
+  const [asked, setPendingDelete] = useState<DocSummary | null>(null)
+  // Another window, or another device, may delete it while the question is asked.
+  const pendingDelete = asked && index.docs[asked.id] ? asked : null
 
   const roots = childrenOf(index, null)
 

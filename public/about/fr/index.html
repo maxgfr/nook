@@ -39,7 +39,7 @@ footer{margin-top:3rem;padding-top:1.25rem;padding-bottom:3rem;border-top:1px so
 <header><img src="../../favicon.svg" alt="" width="40" height="40"><a class="name" href="../../">Nook</a><a class="lang" hreflang="en" lang="en" href="../">In English</a></header>
 <main>
 <h1>Un carnet de notes qui ne quitte pas votre machine</h1>
-<p>Nook est une application de notes qui tourne dans le navigateur et n’envoie rien. Vous écrivez des pages, vous les rangez les unes dans les autres, vous les reliez et vous les retrouvez. Il n’y a ni compte ni synchronisation, et les notes sont chiffrées avant d’être enregistrées sur votre appareil.</p>
+<p>Nook est une application de notes qui tourne dans le navigateur. Vous écrivez des pages, vous les rangez les unes dans les autres, vous les reliez et vous les retrouvez. Il n’y a pas de compte, les notes sont chiffrées avant d’être enregistrées sur votre appareil, et rien n’en sort tant que vous n’avez pas configuré un stockage à vous.</p>
 <p>C’est fait pour un journal intime, des notes de travail qui ne doivent pas sortir de l’ordinateur, ou une documentation personnelle à ouvrir dans l’avion.</p>
 <p><a class="open" href="../../">Ouvrir Nook</a></p>
 <h2>Écrire et retrouver</h2>
@@ -48,24 +48,26 @@ footer{margin-top:3rem;padding-top:1.25rem;padding-bottom:3rem;border-top:1px so
 <h2>Des listes plus riches qu’un texte</h2>
 <p>Une base de données est une page faite de lignes, avec des colonnes typées : texte, nombre, choix, date, case à cocher ou lien. Les mêmes lignes se regardent en tableau, en colonnes de cartes ou en calendrier. De quoi tenir une liste de lectures, un budget ou un petit projet.</p>
 <h2>La protection de vos notes</h2>
-<p>La page contient une règle, appliquée par le navigateur, qui refuse toute requête sortante. Deux réglages, désactivés au départ, permettent d’afficher des images ou des vidéos hébergées ailleurs, et chacun explique ce que l’autre site apprendrait.</p>
+<p>La page de l’app contient une règle, appliquée par le navigateur, qui refuse toute requête sortante. Deux réglages, désactivés au départ, permettent d’afficher des images ou des vidéos hébergées ailleurs, et chacun explique ce que l’autre site apprendrait.</p>
 <p>Les notes sont toujours chiffrées sur le disque. Au départ, la clé est gardée dans le navigateur, à côté d’elles, ce qui n’arrête pas une personne qui a accès à votre session. Une phrase de passe règle ce point : les notes ne s’ouvrent plus qu’avec elle, et Nook se verrouille après quinze minutes sans activité.</p>
+<h2>Sur vos autres appareils</h2>
+<p>Dans les réglages, vous pouvez garder une copie sur un stockage à vous : GitHub, GitLab, Codeberg, S3, WebDAV, ou un de vos dossiers, synchronisé par Google Drive ou iCloud par exemple. Elle est chiffrée avant de partir, et vos autres appareils retrouvent le même carnet avec un code de configuration. Ce que deux appareils ont écrit est réuni paragraphe par paragraphe. Tant que vous ne l’avez pas configuré, rien de tout cela n’est actif.</p>
 <h2>Sauvegarder et partager</h2>
-<p>Votre navigateur détient la seule copie : faites-en une vous-même. L’export range toutes les pages dans un fichier JSON lisible, et une page seule peut être enregistrée en Markdown. Chaque page garde aussi jusqu’à vingt versions passées.</p>
+<p>Sans stockage à vous, votre navigateur détient la seule copie : faites-en une autre. L’export range toutes les pages dans un fichier JSON lisible, et une page seule peut être enregistrée en Markdown. Chaque page garde aussi jusqu’à vingt versions passées.</p>
 <p>Pour donner une page à quelqu’un, Nook en fait une copie, sous forme de lien ou de fichier, que vous pouvez protéger par une phrase de passe. Comme c’est une copie, vous ne pouvez ni la reprendre ni la mettre à jour ensuite.</p>
 <h2>Ses limites</h2>
 <ul>
-<li>Les notes ne vous suivent pas d’elles-mêmes sur un autre appareil. Il faut exporter d’un côté et importer de l’autre.</li>
+<li>Les notes ne vous suivent pas d’elles-mêmes sur un autre appareil : il faut configurer un stockage à vous, ou exporter d’un côté et importer de l’autre.</li>
 <li>On ne peut pas modifier une page à deux en même temps.</li>
 <li>Personne ne peut retrouver une phrase de passe perdue.</li>
-<li>Effacer les données du site dans le navigateur efface le carnet.</li>
+<li>Effacer les données du site dans le navigateur efface le carnet. Seule une copie permet de le retrouver : un fichier exporté, ou votre propre stockage.</li>
 <li>L’interface n’existe qu’en anglais.</li>
 </ul>
 <h2>Questions</h2>
 <h3>Est-ce que ça marche hors connexion ?</h3>
 <p>Oui. Après la première visite, toute l’application est sur votre appareil, et vous pouvez l’installer depuis le navigateur.</p>
 <h3>Comment savoir que rien n’est envoyé ?</h3>
-<p>La règle qui bloque les requêtes est écrite dans la page et c’est le navigateur qui l’applique. Vous pouvez regarder l’onglet réseau de ses outils de développement pendant que vous écrivez. Le code est public.</p>
+<p>La règle qui bloque les requêtes est écrite dans la page de l’app et c’est le navigateur qui l’applique. Si vous configurez un stockage à vous, une page cachée de ce site lui envoie la copie chiffrée ; elle n’est pas chargée avant. Vous pouvez regarder l’onglet réseau des outils de développement pendant que vous écrivez. Le code est public.</p>
 <h3>Peut-on héberger sa propre copie ?</h3>
 <p>Oui, avec Docker ou sur GitHub Pages. Le projet est sous licence MIT.</p>
 <h3>Peut-on importer des notes d’une autre application ?</h3>

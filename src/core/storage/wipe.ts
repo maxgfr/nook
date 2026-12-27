@@ -71,7 +71,7 @@ export async function wipeEverything(scope: string = ownScope()): Promise<Storag
 
   // 3. The databases: Nook's, and any other `nook-*` database on this origin,
   //    because a database left by an earlier version would contain notes.
-  const databases = (await listDatabases())?.filter(isOwnDatabase) ?? [DB_NAME]
+  const databases = (await listDatabases())?.filter(isOwnDatabase) ?? [DB_NAME, SYNC_NAME]
   await Promise.all(databases.map((name) => deleteDatabase(name)))
 
   // 4. The simple storages (theme preference, and nothing sensitive) — Nook's
@@ -111,6 +111,13 @@ export async function clearAppCache(scope: string = ownScope()): Promise<void> {
   }
 }
 
+/**
+ * The database of the sync, and the `localStorage` key that says it is set up.
+ * The interface has them emptied first (`sync.forget`), which also stops the
+ * sync in the other windows: deleting alone would leave them running.
+ */
+const SYNC_NAME = `localkeep:${DB_NAME}`
+
 /** Prefix of Nook's `localStorage` / `sessionStorage` keys (`nook.theme`…). */
 const KEY_PREFIX = `${DB_NAME}.`
 
@@ -124,9 +131,9 @@ function ownScope(): string {
   return href ? new URL('.', href).href : ''
 }
 
-/** Nook's own database, and any `nook-…` one an earlier version left. */
+/** Nook's own databases, and any `nook-…` one an earlier version left. */
 export function isOwnDatabase(name: string): boolean {
-  return name === DB_NAME || name.startsWith(`${DB_NAME}-`)
+  return name === DB_NAME || name === SYNC_NAME || name.startsWith(`${DB_NAME}-`)
 }
 
 /**
@@ -164,7 +171,7 @@ function ownKeys(get: () => Storage): string[] {
     const keys: string[] = []
     for (let index = 0; index < storage.length; index++) {
       const key = storage.key(index)
-      if (key?.startsWith(KEY_PREFIX)) keys.push(key)
+      if (key === SYNC_NAME || key?.startsWith(KEY_PREFIX)) keys.push(key)
     }
     return keys
   } catch {

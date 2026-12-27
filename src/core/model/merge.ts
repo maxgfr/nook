@@ -1,0 +1,172 @@
+/**
+ * A page changed on two devices: what each one changed since the version both
+ * started from.
+ *
+ * Text is merged block by block and a database cell by cell, never inside a
+ * paragraph. `undefined` means that both changed the same thing: the most
+ * recent page then shows, and the other is set aside whole, to be put back.
+ *
+ * Loaded with the sync, and only then: `localkeep` is not part of the notebook.
+ */
+
+import { mergeJson } from 'localkeep'
+import { isCollection, type CollectionContent } from './collection'
+import { same, type SyncedPage } from './synced'
+import { HISTORY_LIMIT, type JsonValue, type Snapshot } from './types'
+
+/** One field: the side that changed it. `null` when both did, or when nobody knows. */
+function changed<T>(base: { value: T } | undefined, mine: T, theirs: T): { value: T } | null {
+  if (same(mine, theirs)) return { value: mine }
+  if (!base) return null
+  if (same(base.value, mine)) return { value: theirs }
+  if (same(base.value, theirs)) return { value: mine }
+  return null
+}
+
+const time = (page: SyncedPage): number => Date.parse(page.updatedAt)
+
+/** Merged by a rule of their own, below. */
+const APART = new Set(['content', 'history', 'updatedAt', 'parentId', 'order', 'position'])
+
+const field = (from: SyncedPage | undefined, name: string): unknown =>
+  (from as Record<string, unknown> | undefined)?.[name]
+
+const inTree = ({ parentId, order }: SyncedPage) => ({ parentId, order })
+
+const holds = (list: readonly Snapshot[], one: Snapshot): boolean =>
+  list.some((past) => past.at === one.at && same(past, one))
+
+export function mergePages(
+  base: SyncedPage | undefined,
+  mine: SyncedPage,
+  theirs: SyncedPage,
+): SyncedPage | undefined {
+  // The same one on both devices, whichever of them is merging.
+  const mineIsLast =
+    time(mine) === time(theirs)
+      ? JSON.stringify(mine) > JSON.stringify(theirs)
+      : time(mine) > time(theirs)
+  const last = mineIsLast ? mine : theirs
+
+  const content = mergeContent(base?.content, mine.content, theirs.content)
+  if (content === undefined) return undefined
+  const page: Record<string, unknown> = { content }
+
+  for (const name of new Set([...Object.keys(mine), ...Object.keys(theirs)])) {
+    if (APART.has(name)) continue
+    const from = base && { value: field(base, name) }
+    const one = changed(from, field(mine, name), field(theirs, name))
+    if (!one) return undefined
+    if (one.value !== undefined) page[name] = one.value
+  }
+
+  // Where a page sits is not text: moved on both sides, it goes where the page
+  // written last has it, and nothing is set aside for that.
+  const place = changed(base && { value: inTree(base) }, inTree(mine), inTree(theirs))
+  Object.assign(page, place ? place.value : inTree(last))
+  const onMap = changed(base && { value: base.position }, mine.position, theirs.position)
+  const position = onMap ? onMap.value : last.position
+  if (position) page['position'] = position
+
+  if (mine.history || theirs.history) {
+    page['history'] = mergeHistory(base?.history, mine.history, theirs.history)
+  }
+
+  page['updatedAt'] = last.updatedAt
+  if (same(page, last)) return last
+  // Neither device had this page: dated after both, or a window showing one of
+  // them would take it for the page it already shows.
+  return { ...page, updatedAt: new Date(time(last) + 1).toISOString() } as SyncedPage
+}
+
+/**
+ * The versions either side kept, without those one of them deleted. Over the
+ * limit, the oldest the clock filed go: never one that somebody asked for.
+ */
+function mergeHistory(
+  base: readonly Snapshot[] = [],
+  mine: readonly Snapshot[] = [],
+  theirs: readonly Snapshot[] = [],
+): Snapshot[] {
+  const kept = [...mine, ...theirs.filter((past) => !holds(mine, past))]
+    .filter((past) => (holds(mine, past) && holds(theirs, past)) || !holds(base, past))
+    .toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at))
+  while (kept.length > HISTORY_LIMIT) {
+    const automatic = kept.findLastIndex(({ by }, at) => at > 0 && by !== 'hand')
+    if (automatic === -1) break
+    kept.splice(automatic, 1)
+  }
+  return kept
+}
+
+/** `undefined` when both changed the same block or cell, or when `base` is not known and they differ. */
+export function mergeContent(
+  base: JsonValue | undefined,
+  mine: JsonValue,
+  theirs: JsonValue,
+): JsonValue | undefined {
+  const one = changed(base === undefined ? undefined : { value: base }, mine, theirs)
+  if (one) return one.value
+  if (base === undefined) return undefined
+
+  if (isCollection(base) && isCollection(mine) && isCollection(theirs)) {
+    const merged = mergeJson(base, mine, theirs) as CollectionContent | undefined
+    return merged && withoutLostCells(merged)
+  }
+  if (!Array.isArray(base) || !Array.isArray(mine) || !Array.isArray(theirs)) return undefined
+
+  const merged = mergeJson(base.map(closed), mine.map(closed), theirs.map(closed))
+  if (merged === undefined) return undefined
+  const blocks = (merged as ClosedBlock[]).map(opened)
+  // Moved on one side and changed on the other, a block would be there twice.
+  const ids = idsOf(blocks)
+  return new Set(ids).size === ids.length ? blocks : undefined
+}
+
+/**
+ * A block whose own fields merge as one: half of a table from one device and
+ * half from the other is not a table. The blocks inside it merge one by one.
+ */
+type ClosedBlock = { id?: JsonValue; own: [JsonValue]; children?: ClosedBlock[] }
+
+function closed(block: JsonValue): ClosedBlock {
+  if (block === null || typeof block !== 'object' || Array.isArray(block)) return { own: [block] }
+  const { id, children, ...own } = block
+  return {
+    ...(id === undefined ? {} : { id }),
+    own: [own],
+    ...(Array.isArray(children) ? { children: children.map(closed) } : {}),
+  }
+}
+
+function opened({ id, own: [own], children }: ClosedBlock): JsonValue {
+  return {
+    ...(id === undefined ? {} : { id }),
+    ...(own as { [key: string]: JsonValue }),
+    ...(children ? { children: children.map(opened) } : {}),
+  }
+}
+
+function idsOf(blocks: readonly JsonValue[]): JsonValue[] {
+  return blocks.flatMap((block) => {
+    const { id, children } = block as { id?: JsonValue; children?: JsonValue[] }
+    return [id ?? null, ...(children ? idsOf(children) : [])]
+  })
+}
+
+/**
+ * Drops the empty cells of a column deleted on the other device. With a value
+ * written in it meanwhile, the two changes do not go together.
+ */
+function withoutLostCells(collection: CollectionContent): JsonValue | undefined {
+  const columns = new Set(collection.properties.map(({ id }) => id))
+  const rows = []
+  for (const row of collection.rows) {
+    const cells = Object.entries(row.cells)
+    if (cells.some(([id, cell]) => !columns.has(id) && cell !== null && cell !== '')) {
+      return undefined
+    }
+    rows.push({ ...row, cells: Object.fromEntries(cells.filter(([id]) => columns.has(id))) })
+  }
+  return { ...collection, rows } as unknown as JsonValue
+}

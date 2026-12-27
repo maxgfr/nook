@@ -133,6 +133,23 @@
 }
 
 /*
+ * The panel of the reader's own storage, a component with styles of its own. The
+ * lines around its fields take a text colour: the borders above are too light to
+ * show where a field is.
+ */
+localkeep-panel {
+  --lk-accent: var(--nook-accent);
+  --lk-on-accent: var(--nook-accent-contrast);
+  --lk-bg: var(--nook-surface-raised);
+  --lk-fg: var(--nook-text);
+  --lk-muted: var(--nook-text-muted);
+  --lk-line: var(--nook-text-faint);
+  --lk-danger: var(--nook-danger);
+  --lk-radius: var(--nook-radius);
+  --lk-font: var(--nook-font-sans);
+}
+
+/*
  * Switching manually only forces `color-scheme`: every `light-dark()` value
  * above follows automatically.
  */

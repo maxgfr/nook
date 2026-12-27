@@ -86,3 +86,9 @@ jobs:
         run: pnpm smoke
         env:
           CHROME_PATH: /usr/bin/google-chrome
+
+      # Two devices, one storage: nothing is lost, nothing readable leaves,
+      # and nothing at all does while the sync is off.
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Sync
+        run: pnpm e2e

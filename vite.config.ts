@@ -8,6 +8,7 @@ import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { localkeepCourier } from 'localkeep/vite'
 import {
   OPEN_DOCUMENT,
   OPEN_FRAME,
@@ -31,7 +32,9 @@ const BASE = process.env.BASE ?? '/'
  *
  * `connect-src 'none'` is the heart of the product's promise: the browser
  * refuses every outgoing request (fetch, XHR, WebSocket, EventSource, beacon).
- * Even if a dependency tried to call a server, the page cannot.
+ * Even if a dependency tried to call a server, the page cannot. Whoever sets up
+ * a storage of their own is served by `localkeep.html`, a hidden frame with a
+ * policy of its own.
  *
  * Injected only into the production build: the dev server needs a WebSocket
  * for hot reloading.
@@ -227,6 +230,9 @@ export default defineConfig({
     react(),
     tailwindcss(),
     contentSecurityPolicy(),
+    // `localkeep.html` and its script: the one page that may send something, and
+    // only sealed files, to the storage its reader has set up.
+    localkeepCourier(),
     VitePWA({
       registerType: 'prompt',
       // `src/ui/app/updates.ts` does the registering, so the plugin must not
@@ -239,7 +245,8 @@ export default defineConfig({
       manifest: {
         name: 'Nook — local notes',
         short_name: 'Nook',
-        description: 'Local-first note taking. Your data never leaves your machine.',
+        description:
+          'Local-first note taking. Your data stays on your machine, unless you set up a storage of your own.',
         lang: 'en',
         id: BASE,
         start_url: BASE,
@@ -262,6 +269,7 @@ export default defineConfig({
         globIgnores: ['move.html', 'about/**', 'og.png'],
         navigateFallbackDenylist: [
           /\/move\.html/,
+          /\/localkeep\.html/,
           /\/about(\/|$)/,
           /\/(robots\.txt|sitemap\.xml|og\.png)$/,
         ],

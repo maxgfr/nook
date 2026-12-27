@@ -112,6 +112,8 @@ describe("recognising Nook's storage among the origin's", () => {
   it('owns its database, and the ones earlier versions left', () => {
     expect(isOwnDatabase('nook')).toBe(true)
     expect(isOwnDatabase('nook-a-effacer')).toBe(true)
+    expect(isOwnDatabase('localkeep:nook')).toBe(true)
+    expect(isOwnDatabase('localkeep:today')).toBe(false)
     expect(isOwnDatabase('keyval-store')).toBe(false)
     expect(isOwnDatabase('nookbook')).toBe(false)
   })

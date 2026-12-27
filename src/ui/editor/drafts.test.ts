@@ -164,4 +164,36 @@ describe('what is typed outlives the editor', () => {
     drafts.saveIn(notebook().store)
     expect(drafts.unsaved).toBe(false)
   })
+
+  it('shows what another device wrote in the text it has just saved', async () => {
+    const { store, docs, saves } = notebook(page('a'))
+    const drafts = new Drafts()
+    drafts.saveIn({
+      ...store,
+      index: store.index,
+      saveDoc: (id, patch, options) => {
+        const both = options?.merge?.(options.base!, patch.content!, [{ text: 'theirs' }])
+        return store.saveDoc(id, both ? { ...patch, content: both } : patch, options)
+      },
+    })
+    drafts.join = (_base, mine, theirs) => [...(mine as []), ...(theirs as [])]
+    const draft = drafts.of('a')
+    draft.hold()
+    draft.over(page('a'))
+    draft.schedule({ content: [{ text: 'mine' }] })
+    expect(drafts.unsavedIn((id) => id === 'a')).toBe(true)
+    expect(drafts.unsavedIn((id) => id === 'b')).toBe(false)
+    await drafts.flush()
+    expect(drafts.unsavedIn(() => true)).toBe(false)
+    expect(saves).toHaveLength(1)
+    expect(docs['a']?.content).toEqual([{ text: 'mine' }, { text: 'theirs' }])
+    // The editor still has to take the other text over
+    expect(draft.isShowing(docs['a']!.updatedAt)).toBe(false)
+
+    drafts.join = null
+    draft.over(docs['a']!)
+    draft.schedule({ content: [{ text: 'mine alone' }] })
+    await drafts.flush()
+    expect(draft.isShowing(docs['a']!.updatedAt)).toBe(true)
+  })
 })

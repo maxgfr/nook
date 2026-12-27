@@ -12,6 +12,7 @@ import {
 import { Vault } from '../../core/vault'
 import type { VaultIndex } from '../../core/model/types'
 import { drafts } from '../editor/drafts'
+import { syncWhileOpen } from '../sync/switch'
 import { lockWhenIdle } from './idle'
 
 /**
@@ -141,7 +142,9 @@ export function VaultProvider({
       setState({ status: 'opening' })
       setOpening((current) => current + 1)
     })
+    const stopSyncing = syncWhileOpen(vault)
     return () => {
+      stopSyncing()
       unsubscribe()
       vault.close()
     }

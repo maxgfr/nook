@@ -82,7 +82,7 @@ export function UnlockScreen({ controls, error }: { controls: LockControls; erro
 
         <p className="mt-6 text-xs text-ink-faint">
           There is no way to recover a forgotten passphrase. Nothing about this vault is stored
-          anywhere but on this device.
+          anywhere but on this device, and encrypted on your own storage if you set one up.
         </p>
       </form>
     </div>

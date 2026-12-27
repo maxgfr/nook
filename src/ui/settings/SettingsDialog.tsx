@@ -12,6 +12,8 @@ import { readWebAccess, writeWebAccess } from '../app/webAccess'
 import { checkForUpdate, useUpdateState, type UpdateState } from '../app/updates'
 import { describeVersion } from '../app/version'
 import { drafts } from '../editor/drafts'
+import { sync } from '../sync/switch'
+import { SyncPanel } from '../sync/SyncPanel'
 import { Button } from '../design/Button'
 import { ConfirmDialog } from '../design/ConfirmDialog'
 import { Switch } from '../design/Switch'
@@ -53,6 +55,8 @@ export function SettingsDialog({
   const [confirmingUnused, setConfirmingUnused] = useState(false)
   const [wipeWord, setWipeWord] = useState('')
   const [remaining, setRemaining] = useState<StorageSurvey | null>(null)
+  /** Counts the panels shown: one whose keep was forgotten is of no more use. */
+  const [panel, setPanel] = useState(0)
 
   useEffect(() => {
     const element = dialog.current
@@ -220,6 +224,13 @@ export function SettingsDialog({
 
         <WebSection />
 
+        {/* Before the export, which nothing may separate from what follows it. */}
+        {open && !remaining && (
+          <Section title="Your own storage">
+            <SyncPanel key={panel} />
+          </Section>
+        )}
+
         <Section title="Your data">
           <p>
             The export is a plain JSON file holding every page. It is readable by anything, so keep
@@ -291,7 +302,7 @@ export function SettingsDialog({
           <p>
             This destroys Nook’s database, caches, service worker and stored preferences, then reads
             the storage back to show you what is left. Other sites served from the same address keep
-            theirs.
+            theirs, and a copy on a storage of your own stays there as it was at its last sync.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <input
@@ -307,6 +318,15 @@ export function SettingsDialog({
               disabled={wipeWord !== WIPE_WORD || busy !== null}
               onClick={() =>
                 void run('wipe', async () => {
+                  // The way to the reader's own storage goes first: with it
+                  // still here, what is erased could come back.
+                  try {
+                    await sync.forget()
+                  } catch {
+                    return 'Nothing was erased: the settings of your own storage could not be. Close the other Nook windows, then try again.'
+                  } finally {
+                    setPanel((current) => current + 1)
+                  }
                   setRemaining(await vault.wipe())
                 })
               }
@@ -470,8 +490,8 @@ function WebSection() {
   return (
     <Section title="The web">
       <p>
-        By default this page cannot make a request of any kind. These two switches are the only
-        things that change that, and each one changes it in a way you can name.
+        By default this page cannot make a request of any kind. These two switches change what it
+        may show from other sites, each in a way you can name.
       </p>
 
       <div className="mt-2 -ml-2">
@@ -526,13 +546,13 @@ function WebSection() {
           <p>
             Nook will stop being able to say that nothing leaves this machine. A site hosting a
             picture in one of your notes will learn your address and when you read that note. Your
-            notes stay encrypted, and Nook still cannot send them anywhere.
+            notes stay encrypted, and that site gets none of them.
           </p>
         ) : (
           <p>
             Nook will stop being able to say that nothing leaves this machine. Opening a note with a
             player in it will tell {providers} that you are opening it. Your notes stay encrypted,
-            and Nook still cannot send them anywhere.
+            and neither gets any of them.
           </p>
         )}
       </ConfirmDialog>

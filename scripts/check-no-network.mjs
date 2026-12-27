@@ -3,7 +3,8 @@
  * The "zero network" guard.
  *
  * The rule is really enforced by the CSP (`connect-src 'none'`): not even a
- * malicious dependency can get out. This script is the canary — it fails CI
+ * careless dependency can get out. One page has a policy of its own,
+ * `localkeep.html`: see COURIER_PAGE. This script is the canary — it fails CI
  * *at the moment* code capable of emitting a request enters the bundle,
  * rather than at the moment a user notices.
  *
@@ -93,13 +94,14 @@ const DOCUMENTS = {
     what: 'the default: nothing is fetched from anywhere',
     noindex: false,
     'img-src': "'self' data: blob:",
-    'frame-src': "'none'",
+    // This very site: the page above, and nothing else is served that could be framed.
+    'frame-src': "'self'",
   },
   'open-web.html': {
     what: 'reached only by turning on a setting that says what it costs',
     noindex: true,
     'img-src': "'self' data: blob: https:",
-    'frame-src': 'https://www.youtube-nocookie.com https://player.vimeo.com',
+    'frame-src': "'self' https://www.youtube-nocookie.com https://player.vimeo.com",
   },
 }
 
@@ -135,9 +137,24 @@ const ABOUT_POLICY = {
   'form-action': "'none'",
 }
 
+/**
+ * The one page that sends something: a hidden frame, loaded once its reader has
+ * set up a storage of their own. It carries sealed files to that storage and
+ * back, and holds nothing else: one script of this site, no style, no picture.
+ */
+const COURIER_PAGE = 'localkeep.html'
+const COURIER_POLICY = {
+  'default-src': "'none'",
+  'script-src': "'self'",
+  'connect-src': 'https: http://localhost:* http://127.0.0.1:*',
+  'base-uri': "'none'",
+  'form-action': "'none'",
+}
+
 /** Every page that is not the application, with the whole of its policy. */
 const STANDALONE_PAGES = {
   [MOVE_PAGE]: MOVE_POLICY,
+  [COURIER_PAGE]: COURIER_POLICY,
   ...Object.fromEntries(ABOUT_PAGES.map((page) => [page, ABOUT_POLICY])),
 }
 
@@ -224,6 +241,35 @@ const ALLOWED = [
     match: `https://${name}.maxgfr.fr/`,
     reason: 'A link to another app on the about pages: it opens when somebody clicks it.',
   })),
+  ...['remote', 'disk'].map((name) => ({
+    file: `assets/${name}-*.js`,
+    match: 'fetch(',
+    reason:
+      "localkeep's own code for a storage. In a window of the application it hands every request to localkeep.html; were it to call `fetch` there, `connect-src 'none'` would refuse it.",
+  })),
+  {
+    file: 'assets/remote-*.js',
+    match: 'https://api.github.com',
+    reason: 'The address localkeep hands to localkeep.html, declared below, once GitHub is chosen.',
+  },
+  ...['github.com/settings/personal-access-tokens/new', 'gitlab.com', 'codeberg.org'].map(
+    (address) => ({
+      file: 'assets/sync-*.js',
+      match: `https://${address}`,
+      reason:
+        'Text of the storage panel: an address its reader can change, and a link to where an access token is made. It opens when somebody clicks it.',
+    }),
+  ),
+  ...['s3.eu-west-3.amazonaws.com', 'cloud.example.com', '.'].map((address) => ({
+    file: 'assets/sync-*.js',
+    match: `https://${address}`,
+    reason: 'Text of the storage panel: an example shown in an empty field, or a message.',
+  })),
+  {
+    file: 'localkeep-courier.js',
+    match: 'https://github.com/maxgfr/localkeep',
+    reason: 'A licence banner, inside a comment.',
+  },
   {
     file: 'sw.js',
     match: 'importScripts(',
@@ -239,6 +285,12 @@ const ALLOWED = [
  * exceptions to the promise — they are the promise, stated in full.
  */
 const DECLARED_EGRESS = [
+  ...['fetch(', 'https://api.github.com'].map((match) => ({
+    file: 'localkeep-courier.js',
+    match,
+    egress:
+      'The storage its reader has set up in Settings, and no other: loaded in a hidden frame once that is done, never before. What leaves is encrypted first: pages and pictures, under names that say nothing. The storage sees sizes, dates and an address.',
+  })),
   {
     file: 'move.html',
     match: 'https://maxgfr.github.io',
@@ -492,6 +544,7 @@ if (findings.length === 0 && cspProblems.length === 0) {
   }
   console.log("✔ connect-src 'none' in every document, identical.")
   console.log(`✔ ${MOVE_PAGE} — default-src 'none': it copies the notes of the former address`)
+  console.log(`✔ ${COURIER_PAGE} — sends sealed files, once its reader has set up a storage`)
   console.log(`✔ ${ABOUT_PAGES.join(', ')} — default-src 'none', and no script`)
 
   if (usedEgress.size > 0) {

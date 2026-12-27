@@ -39,7 +39,7 @@ footer{margin-top:3rem;padding-top:1.25rem;padding-bottom:3rem;border-top:1px so
 <header><img src="../favicon.svg" alt="" width="40" height="40"><a class="name" href="../">Nook</a><a class="lang" hreflang="fr" lang="fr" href="fr/">En français</a></header>
 <main>
 <h1>A notebook that stays on your machine</h1>
-<p>Nook is a notes app that runs in the browser and sends nothing out. You write pages, nest them, link them together and find them again. There is no account and no synchronisation, and your notes are encrypted before they are saved on your device.</p>
+<p>Nook is a notes app that runs in the browser. You write pages, nest them, link them together and find them again. There is no account, your notes are encrypted before they are saved on your device, and nothing leaves it unless you set up a storage of your own.</p>
 <p>It is meant for a private journal, work notes that must not leave your computer, or a personal reference that you want to open on a plane.</p>
 <p><a class="open" href="../">Open Nook</a></p>
 <h2>Writing and finding</h2>
@@ -48,24 +48,26 @@ footer{margin-top:3rem;padding-top:1.25rem;padding-bottom:3rem;border-top:1px so
 <h2>Lists that are more than text</h2>
 <p>A database is a page made of rows, with typed columns: text, number, choice, date, checkbox or link. You can look at the same rows as a table, a board or a calendar. That is enough for a reading list, a budget or a small project.</p>
 <h2>How your notes are protected</h2>
-<p>The page carries a browser rule that refuses every outgoing request. Two settings, both off at first, let a page show pictures or videos hosted elsewhere, and each one explains what the other site would learn.</p>
+<p>The app’s page carries a browser rule that refuses every outgoing request. Two settings, both off at first, let a page show pictures or videos hosted elsewhere, and each one explains what the other site would learn.</p>
 <p>Notes are always encrypted on disk. At first the key is kept in the browser next to them, which does not stop somebody who can use your session. Set a passphrase to close that gap: the notes then open only with it, and Nook locks itself after fifteen minutes without activity.</p>
+<h2>On your other devices</h2>
+<p>In Settings, you can keep a copy on a storage of your own: GitHub, GitLab, Codeberg, S3, WebDAV, or a folder of yours, synced by Google Drive or iCloud for example. It is encrypted before it leaves, and your other devices get the same notebook with a setup code. What two devices wrote is merged paragraph by paragraph. It is off until you set it up.</p>
 <h2>Backups and sharing</h2>
-<p>Your browser holds the only copy, so make one of your own. The export puts every page in a readable JSON file, and a single page can be saved as Markdown. Each page also keeps up to twenty past versions.</p>
+<p>Without a storage of your own, your browser holds the only copy, so make another one. The export puts every page in a readable JSON file, and a single page can be saved as Markdown. Each page also keeps up to twenty past versions.</p>
 <p>To give a page to somebody, Nook makes a copy as a link or a file, which you can protect with a passphrase. Since it is a copy, you cannot take it back or update it later.</p>
 <h2>Limits</h2>
 <ul>
-<li>Notes do not follow you to another device by themselves. You export on one and import on the other.</li>
-<li>Two people cannot edit the same page together.</li>
+<li>Notes do not follow you to another device by themselves: you set up a storage of your own, or export on one and import on the other.</li>
+<li>Two people cannot edit the same page together live.</li>
 <li>A lost passphrase cannot be recovered by anyone.</li>
-<li>Clearing the site’s data in your browser erases the notebook.</li>
+<li>Clearing the site’s data in your browser erases the notebook. Only a copy brings it back: a file you exported, or your own storage.</li>
 <li>The interface is in English only.</li>
 </ul>
 <h2>Questions</h2>
 <h3>Does it work offline?</h3>
 <p>Yes. After the first visit the whole app is on your device, and you can install it from the browser.</p>
 <h3>How do I know that nothing is sent?</h3>
-<p>The rule that blocks requests is written in the page and applied by the browser. You can watch the network tab of its developer tools while you write. The code is public.</p>
+<p>The rule that blocks requests is written in the app’s page and applied by the browser. If you set up a storage of your own, a hidden page of this site sends it the encrypted copy; it is not loaded before that. You can watch the network tab of the developer tools while you write. The code is public.</p>
 <h3>Can I run my own copy?</h3>
 <p>Yes, with Docker or on GitHub Pages. The project is under the MIT licence.</p>
 <h3>Can I import notes from another app?</h3>

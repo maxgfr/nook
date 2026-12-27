@@ -21,7 +21,7 @@
  * adopts whatever another window has written — see `#serialised`.
  */
 
-import { openJson, sealJson, type Envelope } from './crypto/envelope'
+import { DecryptionError, open, openJson, seal, sealJson, type Envelope } from './crypto/envelope'
 import {
   createVault,
   generateMasterKey,
@@ -57,8 +57,20 @@ import {
   moveDoc,
   nextOrder,
   removeAll,
+  rooted,
   upsert,
 } from './model/tree'
+import {
+  fileKey,
+  pageKey,
+  idsOf,
+  placeOf,
+  same,
+  type SyncedChanges,
+  type SyncedFile,
+  type SyncedPage,
+  type SyncedRecords,
+} from './model/synced'
 import {
   EMPTY_INDEX,
   INDEX_SCHEMA,
@@ -79,6 +91,10 @@ const INDEX_KEY = 'index'
 const indexContext = () => `index/${INDEX_KEY}`
 const docContext = (id: DocId) => `docs/${id}`
 const blobContext = (id: string) => `blobs/${id}`
+
+/** Seals what the sync stores on this device: its settings, its safety copies. */
+const SYNC_KEY = 'syncKey'
+const syncKeyContext = () => `meta/${SYNC_KEY}`
 
 /**
  * A file kept in the vault.
@@ -121,6 +137,12 @@ export type SaveOptions = {
    * is kept as a snapshot whatever the automatic rule says.
    */
   readonly base?: JsonValue
+  /**
+   * Joins this edit and the one written in between, `undefined` when they do
+   * not go together. Given while the notebook is synced: what came from another
+   * device then stays on the page.
+   */
+  readonly merge?: (base: JsonValue, mine: JsonValue, theirs: JsonValue) => JsonValue | undefined
 }
 
 /**
@@ -192,6 +214,12 @@ export class Vault {
   #meta: VaultMeta
   #index: VaultIndex
   readonly #listeners = new Set<() => void>()
+  readonly #writers = new Set<() => void>()
+  /**
+   * The files, opened, once the notebook is synced: each sync reads them all,
+   * and one is a long list of numbers to parse. What a file holds never changes.
+   */
+  readonly #files = new Map<string, SyncedPage | SyncedFile>()
   /** Tail of the queue every key-using operation joins — see `#serialised`. */
   #queue: Promise<void> = Promise.resolve()
   /** Keys whose bytes have been zeroed. Using one is a bug, and fails loudly. */
@@ -223,7 +251,10 @@ export class Vault {
     this.#channel =
       typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(`nook.vault.${db.name}`)
     if (this.#channel) {
-      this.#channel.addEventListener('message', () => this.#noticeOthers())
+      this.#channel.addEventListener('message', ({ data }) => {
+        if (data === 'files') this.#files.clear()
+        this.#noticeOthers()
+      })
       // Node keeps a process alive for an open channel; a browser has no such
       // method, and no such problem.
       ;(this.#channel as { unref?: () => void }).unref?.()
@@ -314,6 +345,15 @@ export class Vault {
     return () => this.#listeners.delete(listener)
   }
 
+  /**
+   * Told of what this window writes and another device may want. Not of what
+   * came from one, nor of what another window wrote.
+   */
+  onWrite(listener: () => void): () => void {
+    this.#writers.add(listener)
+    return () => this.#writers.delete(listener)
+  }
+
   children(parentId: DocId | null): DocSummary[] {
     return childrenOf(this.#index, parentId)
   }
@@ -385,20 +425,25 @@ export class Vault {
   ): Promise<DocSummary> {
     const current = await this.#readDoc(id)
     const now = new Date()
+    const writtenElsewhere =
+      options.base !== undefined && JSON.stringify(options.base) !== JSON.stringify(current.content)
+    const joined = writtenElsewhere
+      ? options.merge?.(options.base, patch.content ?? options.base, current.content)
+      : undefined
+    const content = joined ?? patch.content
     // Only a content change is worth remembering; renaming a page is not the
     // kind of edit anyone needs to undo from a list of timestamps.
     const contentChanged =
-      patch.content !== undefined &&
-      JSON.stringify(patch.content) !== JSON.stringify(current.content)
-    const writtenElsewhere =
-      options.base !== undefined && JSON.stringify(options.base) !== JSON.stringify(current.content)
-    const mode: SnapshotMode | undefined = writtenElsewhere ? 'always' : options.snapshot
+      content !== undefined && JSON.stringify(content) !== JSON.stringify(current.content)
+    // Joined, nothing is replaced that would have to be kept.
+    const mode: SnapshotMode | undefined =
+      writtenElsewhere && joined === undefined ? 'always' : options.snapshot
 
     const updated: Doc = {
       ...current,
       ...(patch.title === undefined ? {} : { title: patch.title }),
       ...(patch.icon === undefined ? {} : { icon: patch.icon }),
-      ...(patch.content === undefined ? {} : { content: patch.content }),
+      ...(content === undefined ? {} : { content }),
       ...(contentChanged
         ? {
             history: nextHistory(current.history, current.content, now, {
@@ -600,6 +645,7 @@ export class Vault {
         this.#db,
         unused.map((key) => ({ op: 'delete', store: 'blobs', key }) as const),
       )
+      this.#written()
       return unused.length
     })
   }
@@ -643,6 +689,7 @@ export class Vault {
           value: await sealJson(this.#liveKey(), record as unknown as JsonValue, blobContext(id)),
         },
       ])
+      this.#written()
       return id
     })
   }
@@ -921,6 +968,13 @@ export class Vault {
     const sealedIndex = await sealJson(nextKey, this.#index as unknown as JsonValue, indexContext())
     entries.push({ op: 'put', store: 'index', key: INDEX_KEY, value: sealedIndex })
 
+    // Sealed again rather than replaced: what it seals stays as it is.
+    const syncKey = await this.#openSyncKey()
+    if (syncKey) {
+      entries.push(await this.#syncKeyEntry(nextKey, syncKey))
+      syncKey.fill(0)
+    }
+
     const meta: VaultMeta = { ...this.#meta, protection }
     entries.push(...protectionEntries(meta, deviceKey ? { deviceKey } : {}))
     await writeBatch(this.#db, entries)
@@ -933,6 +987,170 @@ export class Vault {
     this.#seen = sealedIndex.ct
     this.#emit()
     this.#tellOthers()
+  }
+
+  /**
+   * Everything another device needs, opened: the pages as they are shown, with
+   * their kept versions and their place on the map, and the files.
+   *
+   * A page or a file that does not open is named rather than left out: missing,
+   * it would pass for one that was deleted.
+   */
+  readSynced(): Promise<{ records: SyncedRecords; unreadable: ReadonlySet<string> }> {
+    return this.#serialised(async () => {
+      const records = new Map<string, SyncedPage | SyncedFile>()
+      const unreadable = new Set<string>()
+      const keys = [
+        ...Object.keys(this.#index.docs).map(pageKey),
+        ...(await listKeys(this.#db, 'blobs')).map(fileKey),
+      ]
+      for (const key of keys) {
+        const record = this.#files.get(key) ?? (await this.#synced(key))
+        if (record) records.set(key, record)
+        else unreadable.add(key)
+        if (record && 'bytes' in record) this.#files.set(key, record)
+      }
+      return { records, unreadable }
+    })
+  }
+
+  /**
+   * Writes what came from another device, all of it or nothing.
+   *
+   * - `changed`: a record is no longer what it was when it was read, or
+   *   `mayWrite` refused. Nothing is written.
+   * - `adjusted`: written, but not as given. A page whose parent was deleted
+   *   meanwhile goes to the top, and a file that a page here shows stays.
+   */
+  writeSynced(
+    { put, remove, expected }: SyncedChanges,
+    mayWrite: () => boolean = () => true,
+  ): Promise<'changed' | 'written' | 'adjusted'> {
+    return this.#serialised(async () => {
+      for (const key of [...put.keys(), ...remove]) {
+        const here = await this.#synced(key)
+        if (here === null || !same(here, expected.get(key))) return 'changed'
+      }
+
+      let index = this.#index
+      const writes: BatchEntry[] = []
+      const files: SyncedFile[] = []
+      for (const value of put.values()) {
+        if ('bytes' in value) {
+          files.push(value)
+          const record: StoredBlob = { ...value, bytes: Array.from(value.bytes) }
+          writes.push({ op: 'put', store: 'blobs', key: value.id, value: record })
+          continue
+        }
+        const { position, ...doc } = value
+        const { content, history: _history, ...summary } = doc
+        index = withFacets(upsert(index, summary), doc.id, buildFacets(doc.title, content))
+        const { [doc.id]: _moved, ...positions } = index.positions
+        index = { ...index, positions: position ? { ...positions, [doc.id]: position } : positions }
+        writes.push({ op: 'put', store: 'docs', key: doc.id, value: doc })
+      }
+
+      const pages = idsOf('page', remove)
+      const removedFiles = idsOf('file', remove)
+      index = withoutFacets(removeAll(index, pages), pages)
+      const shown = removedFiles.length > 0 ? await this.#filesShown(index, put) : new Set()
+      // `null` when a page does not open: what it shows is unknown.
+      const lost = removedFiles.filter((id) => shown !== null && !shown.has(id))
+      for (const key of pages) writes.push({ op: 'delete', store: 'docs', key })
+      for (const key of lost) writes.push({ op: 'delete', store: 'blobs', key })
+
+      const inReach = rooted(index)
+      if (!(await this.#commit(inReach, writes, { mayWrite }))) return 'changed'
+
+      for (const id of lost) this.#files.delete(fileKey(id))
+      for (const file of files) this.#files.set(fileKey(file.id), file)
+      if (files.some(({ id }) => expected.has(fileKey(id)))) this.#tellOthers('files')
+      return inReach === index && lost.length === removedFiles.length ? 'written' : 'adjusted'
+    })
+  }
+
+  /** The files that the pages of `index` show, those of `put` as they are about to be. */
+  async #filesShown(index: VaultIndex, put: SyncedRecords): Promise<Set<string> | null> {
+    const shown = new Set<string>()
+    for (const id of Object.keys(index.docs)) {
+      const page = put.get(pageKey(id)) ?? (await this.#synced(pageKey(id)))
+      if (!page || !('content' in page)) return null
+      const texts = [page.content, ...(page.history ?? []).map((past) => past.content)]
+      for (const file of referencedBlobIds(texts)) shown.add(file)
+    }
+    return shown
+  }
+
+  /** One record as it is shared: `undefined` when there is none, `null` when it does not open. */
+  async #synced(key: string): Promise<SyncedPage | SyncedFile | undefined | null> {
+    const { kind, id = '' } = placeOf(key) ?? {}
+    try {
+      if (kind === 'file') {
+        const blob = await this.#readBlob(id)
+        return blob && { ...blob, bytes: Uint8Array.from(blob.bytes) }
+      }
+      const summary = kind === 'page' ? this.#index.docs[id] : undefined
+      if (!summary) return undefined
+      const stored = await read<Envelope>(this.#db, 'docs', id)
+      if (!stored) return null
+      const doc = await openJson<Doc>(this.#liveKey(), stored, docContext(id))
+      const position = this.#index.positions[id]
+      return { ...doc, ...summary, ...(position ? { position } : {}) }
+    } catch (cause) {
+      if (cause instanceof DecryptionError) return null
+      throw cause
+    }
+  }
+
+  /**
+   * The key that seals what the sync stores on this device. It follows the
+   * notebook from one passphrase to the next, and never leaves it.
+   *
+   * @param beforeNew Called when there is none, or when it no longer opens: an
+   *   earlier release changed the passphrase without knowing of it. What was
+   *   sealed with it is lost and has to go first.
+   */
+  async syncKey(beforeNew: () => Promise<void>): Promise<CryptoKey> {
+    let raw = await this.#serialised(() => this.#openSyncKey())
+    if (!raw) {
+      // Outside the lock: a sync in another window may be waiting for it.
+      await beforeNew()
+      raw = await this.#serialised(async () => {
+        const other = await this.#openSyncKey()
+        if (other) return other
+        const made = generateMasterKey()
+        await writeBatch(this.#db, [await this.#syncKeyEntry(this.#liveKey(), made)])
+        return made
+      })
+    }
+    try {
+      return await crypto.subtle.importKey('raw', Uint8Array.from(raw), 'AES-GCM', false, [
+        'encrypt',
+        'decrypt',
+      ])
+    } finally {
+      raw.fill(0)
+    }
+  }
+
+  async #openSyncKey(): Promise<Uint8Array | undefined> {
+    const stored = await read<Envelope>(this.#db, 'meta', SYNC_KEY)
+    if (!stored) return undefined
+    try {
+      return await open(this.#liveKey(), stored, syncKeyContext())
+    } catch (cause) {
+      if (cause instanceof DecryptionError) return undefined
+      throw cause
+    }
+  }
+
+  async #syncKeyEntry(key: MasterKey, raw: Uint8Array): Promise<BatchEntry> {
+    return {
+      op: 'put',
+      store: 'meta',
+      key: SYNC_KEY,
+      value: await seal(key, raw, syncKeyContext()),
+    }
   }
 
   /**
@@ -972,6 +1190,8 @@ export class Vault {
    */
   close(): void {
     this.#listeners.clear()
+    this.#writers.clear()
+    this.#files.clear()
     this.#channel?.close()
     void Promise.resolve().then(() => {
       this.#queue = this.#queue.then(() => this.#db.close())
@@ -1032,9 +1252,9 @@ export class Vault {
 
     if (meta.protection.kind === 'passphrase') {
       const ours = this.#meta.protection
-      const same =
+      const unchanged =
         ours.kind === 'passphrase' && sameBytes(meta.protection.wrapped.ct, ours.wrapped.ct)
-      if (!same) {
+      if (!unchanged) {
         throw this.#leaveBehind(
           'The passphrase of this notebook was changed in another window. Copy what you have just written, then reload the page.',
         )
@@ -1068,9 +1288,10 @@ export class Vault {
     key.fill(0)
   }
 
-  #tellOthers(): void {
+  /** `files`: one of them no longer holds what it did. */
+  #tellOthers(what: 'changed' | 'files' = 'changed'): void {
     try {
-      this.#channel?.postMessage('changed')
+      this.#channel?.postMessage(what)
     } catch {
       // Closed meanwhile. The other windows still look before every operation.
     }
@@ -1093,8 +1314,15 @@ export class Vault {
    * Encrypts, writes in one transaction, and only then publishes the new index
    * in memory. If the write fails, the visible state stays the previous one —
    * the interface never shows a change that did not reach the disk.
+   *
+   * `synced` marks what came from another device. It is asked last, once
+   * everything is sealed, whether the write may still happen; `false` when not.
    */
-  async #commit(index: VaultIndex, writes: readonly BatchEntry[]): Promise<void> {
+  async #commit(
+    index: VaultIndex,
+    writes: readonly BatchEntry[],
+    synced?: { readonly mayWrite: () => boolean },
+  ): Promise<boolean> {
     const entries: BatchEntry[] = []
     for (const write of writes) {
       entries.push(
@@ -1120,11 +1348,18 @@ export class Vault {
     )
     entries.push({ op: 'put', store: 'index', key: INDEX_KEY, value: sealedIndex })
 
+    if (synced && !synced.mayWrite()) return false
     await writeBatch(this.#db, entries)
     this.#index = index
     this.#seen = sealedIndex.ct
     this.#emit()
     this.#tellOthers()
+    if (!synced) this.#written()
+    return true
+  }
+
+  #written(): void {
+    for (const listener of this.#writers) listener()
   }
 
   /**

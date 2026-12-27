@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import { flushSync } from 'react-dom'
 import { BlockNoteView } from '@blocknote/mantine'
 import {
   getDefaultReactSlashMenuItems,
@@ -17,6 +26,7 @@ import { useAutosave, type SaveState } from './useAutosave'
 import { Button, IconButton } from '../design/Button'
 import { Icon } from '../design/Icon'
 import { Backlinks } from './Backlinks'
+import { putCaret, readCaret, type Caret } from './caret'
 import { firstFocus } from './firstFocus'
 import { History } from './History'
 import { detectLanguage, looksLikeMarkdown } from '../../core/model/language'
@@ -58,6 +68,8 @@ export function DocEditor({
   const [error, setError] = useState<Error | null>(null)
   // Whatever is typed and not stored yet goes on top of what was read.
   const show = useCallback((stored: Doc) => setDoc(draft.over(stored)), [draft])
+  // On screen before the next keystroke: that one belongs to what it shows.
+  const showNewer = useCallback((stored: Doc) => flushSync(() => show(stored)), [show])
 
   useEffect(() => {
     let cancelled = false
@@ -85,16 +97,14 @@ export function DocEditor({
   }
   if (!doc) return <EditorSkeleton />
 
-  // The date is part of the key, so a version written in another window takes
-  // the place of the one shown here.
   return (
     <LoadedEditor
-      key={`${doc.id}/${doc.updatedAt}`}
+      key={doc.id}
       doc={doc}
       draft={draft}
       status={{ state, error: saveError }}
       onOpenPages={onOpenPages}
-      onNewer={show}
+      onNewer={showNewer}
     />
   )
 }
@@ -130,8 +140,14 @@ function LoadedEditor({
   // index only changes once the debounced save lands, so React rewrites the
   // old value into the input after every keystroke and the field appears
   // frozen. `LoadedEditor` is keyed by `doc.id`, so opening another page
-  // remounts this with the right seed.
+  // remounts this with the right seed, and a newer version of this one brings
+  // its own.
   const [title, setTitle] = useState(doc.title)
+  const [shown, setShown] = useState(doc)
+  if (shown !== doc) {
+    setShown(doc)
+    setTitle(doc.title)
+  }
   const [shareOpen, setShareOpen] = useState(false)
   const [notShared, setNotShared] = useState(false)
   if (notShared && state === 'saved') setNotShared(false)
@@ -185,10 +201,14 @@ function LoadedEditor({
     writeText.current = focus
   }, [])
 
+  const caret = useRef<Caret | null>(null)
   const titleField = useRef<HTMLInputElement>(null)
+  const opened = useRef(false)
   useEffect(() => {
     // Once per page opened: `LoadedEditor` is rebuilt for each. The text runs
     // after the body's own effects, which have registered its caret by then.
+    if (opened.current) return
+    opened.current = true
     const target = firstFocus(doc)
     if (target === 'title') titleField.current?.focus()
     if (target === 'text') writeText.current?.()
@@ -316,7 +336,10 @@ function LoadedEditor({
             // than recursed into.
             <EmbedChain docId={doc.id}>
               <RichTextBody
+                // A version written elsewhere takes the place of the one shown.
+                key={doc.updatedAt}
                 docId={doc.id}
+                caretRef={caret}
                 content={doc.content}
                 title={title}
                 onChange={(content) => draft.schedule({ content })}
@@ -353,6 +376,12 @@ function CollectionBody({
   onChange: (next: CollectionContent) => void
 }) {
   const [collection, setCollection] = useState(initial)
+  // Written elsewhere: the rows change, and what is open around them stays.
+  const [from, setFrom] = useState(initial)
+  if (from !== initial) {
+    setFrom(initial)
+    setCollection(initial)
+  }
 
   return (
     <CollectionView
@@ -374,6 +403,7 @@ function CollectionBody({
  */
 function RichTextBody({
   docId,
+  caretRef,
   content,
   title,
   onChange,
@@ -381,6 +411,8 @@ function RichTextBody({
   registerFocus,
 }: {
   docId: DocId
+  /** Where the caret was in the version this one takes the place of. */
+  caretRef: RefObject<Caret | null>
   content: JsonValue
   title: string
   onChange: (content: JsonValue) => void
@@ -437,6 +469,18 @@ function RichTextBody({
       editor.focus()
     })
   }, [registerFocus, editor])
+
+  // Somebody may be typing when another version of the page arrives.
+  useLayoutEffect(
+    () => () => {
+      caretRef.current = readCaret(editor)
+    },
+    [caretRef, editor],
+  )
+  useEffect(() => {
+    if (caretRef.current) putCaret(editor, caretRef.current)
+    caretRef.current = null
+  }, [caretRef, editor])
 
   return (
     <div

@@ -11,8 +11,8 @@
  * runtime and never loosened**. Policies accumulate, and a resource must be
  * allowed by every one of them. Concretely:
  *
- * - The build emits two documents. `index.html` forbids remote pictures and
- *   frames outright. `open-web.html` allows both, and differs in nothing else —
+ * - The build emits two documents. `index.html` forbids pictures and
+ *   frames of other sites outright. `open-web.html` allows both, and differs in nothing else —
  *   `connect-src 'none'` is identical in the two.
  * - On `open-web.html`, the application inserts a second policy at boot naming
  *   only the directives the user has *not* turned on. A policy that mentions
@@ -52,8 +52,13 @@ export const EMBED_PROVIDERS = [
 
 export const STRICT_IMG = "img-src 'self' data: blob:"
 export const OPEN_IMG = "img-src 'self' data: blob: https:"
-export const STRICT_FRAME = "frame-src 'none'"
-export const OPEN_FRAME = `frame-src ${EMBED_PROVIDERS.map((p) => p.origin).join(' ')}`
+/**
+ * One frame is always allowed: `localkeep.html`, a page of this very site. It is
+ * loaded once the reader has set up a storage of their own, and carries sealed
+ * files there under a policy of its own. This page still sends nothing.
+ */
+export const STRICT_FRAME = "frame-src 'self'"
+export const OPEN_FRAME = `frame-src 'self' ${EMBED_PROVIDERS.map((p) => p.origin).join(' ')}`
 
 export const STRICT_DOCUMENT = 'index.html'
 export const OPEN_DOCUMENT = 'open-web.html'

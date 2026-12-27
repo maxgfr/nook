@@ -9,6 +9,7 @@
  */
 
 import { BLOB_PREFIX } from './model/blobs'
+import { rootedParents } from './model/tree'
 import { newId, type Doc, type JsonValue, type Snapshot } from './model/types'
 import type { StoredBlob, VaultExport } from './vault'
 
@@ -192,26 +193,9 @@ export function checkedExport(data: unknown, now: Date = new Date()): VaultExpor
   }
 }
 
-/**
- * Makes sure every page can be reached from the top.
- *
- * Two pages each inside the other appear nowhere, and neither does a page
- * inside one the file does not hold.
- */
+/** Makes sure every page can be reached from the top. */
 function rooted(docs: ReadonlyMap<string, Doc>): Doc[] {
-  const parents = new Map<string, string | null>()
-  for (const doc of docs.values()) {
-    const seen = new Set([doc.id])
-    let above = doc.parentId
-    while (above !== null && !seen.has(above) && docs.has(above)) {
-      seen.add(above)
-      above = parents.has(above)
-        ? (parents.get(above) ?? null)
-        : (docs.get(above)?.parentId ?? null)
-    }
-    const lost = doc.parentId !== null && !docs.has(doc.parentId)
-    parents.set(doc.id, lost || above === doc.id ? null : doc.parentId)
-  }
+  const parents = rootedParents(docs)
   return [...docs.values()].map((doc) => ({ ...doc, parentId: parents.get(doc.id) ?? null }))
 }
 

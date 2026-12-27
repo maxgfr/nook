@@ -116,6 +116,44 @@ export function moveDoc(
   return renumber(rehomed, parentId, id, at)
 }
 
+/**
+ * The parent each page can really have, so that all of them are reached from
+ * the top.
+ *
+ * Two pages each inside the other appear nowhere, and neither does a page
+ * inside one that is not there.
+ */
+export function rootedParents(
+  docs: ReadonlyMap<DocId, { readonly parentId: DocId | null }>,
+): Map<DocId, DocId | null> {
+  const parents = new Map<DocId, DocId | null>()
+  for (const [id, { parentId }] of docs) {
+    const seen = new Set([id])
+    let above = parentId
+    while (above !== null && !seen.has(above) && docs.has(above)) {
+      seen.add(above)
+      above = parents.has(above)
+        ? (parents.get(above) ?? null)
+        : (docs.get(above)?.parentId ?? null)
+    }
+    const lost = parentId !== null && !docs.has(parentId)
+    parents.set(id, lost || above === id ? null : parentId)
+  }
+  return parents
+}
+
+/** The index with every page in reach, itself when they all are. The same on every device. */
+export function rooted(index: VaultIndex): VaultIndex {
+  const ids = Object.keys(index.docs).toSorted()
+  const parents = rootedParents(new Map(ids.map((id) => [id, docOrThrow(index, id)])))
+  let result = index
+  for (const [id, parentId] of parents) {
+    const doc = docOrThrow(index, id)
+    if (doc.parentId !== parentId) result = upsert(result, { ...doc, parentId })
+  }
+  return result
+}
+
 function orderBetween(before: number | undefined, after: number | undefined): number | null {
   if (before === undefined && after === undefined) return 0
   if (before === undefined) return (after as number) - 1

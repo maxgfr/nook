@@ -107,7 +107,9 @@ function VaultPageEmbed({ docId }: { docId: DocId }) {
     vault
       .readDoc(docId)
       .then((loaded) => {
-        if (!cancelled) setDoc(loaded)
+        if (cancelled) return
+        setDoc(loaded)
+        setError(null)
       })
       .catch((cause: unknown) => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause))
@@ -116,7 +118,9 @@ function VaultPageEmbed({ docId }: { docId: DocId }) {
     return () => {
       cancelled = true
     }
-  }, [vault, docId, loadable])
+    // The date: the page may be written elsewhere while it is shown here.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [vault, docId, loadable, summary?.updatedAt])
 
   if (!summary) {
     return <Frame>That page no longer exists.</Frame>
@@ -153,7 +157,7 @@ function VaultPageEmbed({ docId }: { docId: DocId }) {
         <span>A database. Open it to see the table.</span>
       ) : (
         <EmbedChain docId={docId}>
-          <ReadOnlyBlocks content={doc.content} />
+          <ReadOnlyBlocks key={doc.updatedAt} content={doc.content} />
         </EmbedChain>
       )}
     </Frame>

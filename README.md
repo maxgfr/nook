@@ -11,9 +11,10 @@
 
 ---
 
-Nook is a note-taking tool that runs entirely inside your browser. No account,
-no server, no synchronisation. Your notes are encrypted on your own machine,
-and the page is configured so that no outgoing request is possible at all.
+Nook is a note-taking tool that runs entirely inside your browser. No account
+and no server. Your notes are encrypted on your own machine, and nothing leaves
+it unless you set up [a storage of your own](#your-own-storage-optional): the
+page itself is configured so that it cannot make any outgoing request.
 
 [![Demo: a passphrase opens the notebook, a page with a to-do list is written and linked to another one, the map shows how pages connect, and a search finds a word inside a note](docs/demo.webp)](https://nook.maxgfr.fr/)
 
@@ -22,23 +23,25 @@ anything to receive back.
 
 ## The promise, and how it is kept
 
-| Promise                              | Mechanism                                                                                         |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| The page cannot make a request       | `connect-src 'none'` in the CSP, in every document, always — not a setting                        |
-| Nothing is fetched unless you say so | Two switches, both off, each naming what it costs — see [Letting the web in](#letting-the-web-in) |
-| Nobody disabled that by accident     | CI inspects the published bundle and fails if network-capable code gets in ([the guard][g])       |
-| Your notes are encrypted on disk     | XChaCha20-Poly1305 via [pqbox][pq]; behind a passphrase, the key is unreadable without it         |
-| Everything really can be erased      | Nook's database, caches, worker and keys erased (not other sites'), then an inventory of the rest |
-| It works offline                     | Precached and installable as a PWA                                                                |
-| You can tell which version you have  | Number, commit and date in Settings — with the two buttons that move you off it                   |
+| Promise                              | Mechanism                                                                                           |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| The page cannot make a request       | `connect-src 'none'` in the CSP of every document of the application, always — not a setting        |
+| Nothing is fetched unless you say so | Two switches, both off, each naming what it costs — see [Letting the web in](#letting-the-web-in)   |
+| A sync is yours, and off until then  | One hidden page, `localkeep.html`, sends sealed files to [your storage](#your-own-storage-optional) |
+| Nobody disabled that by accident     | CI inspects the published bundle and fails if network-capable code gets in ([the guard][g])         |
+| Your notes are encrypted on disk     | XChaCha20-Poly1305 via [pqbox][pq]; behind a passphrase, the key is unreadable without it           |
+| Everything really can be erased      | Nook's database, caches, worker and keys erased (not other sites'), then an inventory of the rest   |
+| It works offline                     | Precached and installable as a PWA                                                                  |
+| You can tell which version you have  | Number, commit and date in Settings — with the two buttons that move you off it                     |
 
 [g]: scripts/check-no-network.mjs
 [pq]: https://github.com/maxgfr/pqbox
 
-Out of the box, nothing leaves your machine. Two settings can change that, both
-off, both named, and neither can be turned on without a screen telling you what
-it gives away. The one thing they cannot touch is `connect-src 'none'`: Nook
-itself never gains the ability to send anything anywhere.
+Out of the box, nothing leaves your machine. Three settings can change that: the
+two switches, and a storage of your own. All are off, and none can be turned on
+without a screen telling you what it gives away. The one thing they cannot touch
+is the `connect-src 'none'` of the application: what a sync sends goes through a
+page apart, `localkeep.html`, which holds none of your notes in the clear.
 
 ### Staying up to date
 
@@ -90,6 +93,8 @@ a different section, and it says so.
   that embeds itself is caught and said so, rather than recursed into.
 - **Leave.** Export everything as plain JSON, import it back, or destroy the lot
   and read the storage back to check.
+- **Sync, if you want to.** Your other devices can have the same notebook,
+  through [a storage of your own](#your-own-storage-optional).
 - **Share.** A page travels as an encrypted copy, as a link or as a file. See
   [Sharing](#sharing-a-page), which is mostly about what sharing without a
   server cannot do.
@@ -151,6 +156,37 @@ ignores it with an error — and a static host cannot set response headers. It
 used to sit in the policy doing nothing while looking like it was doing
 something. The guard now refuses any directive a `<meta>` cannot enforce.
 
+## Your own storage (optional)
+
+Settings can keep an encrypted copy of the notebook on a storage of your own
+(GitHub, GitLab, Codeberg, S3, WebDAV, or a folder of yours, synced by Google
+Drive or iCloud for example), with [localkeep][lk], and share it between your
+devices. Off until you set it up: nothing of it runs before that.
+
+- **Kept there:** every page and database, its kept versions, its place in the
+  list and on the map, and the pictures. **Not kept:** your passphrase, any key
+  of this device, the theme and the other switches. Each device has a passphrase
+  of its own, or none.
+- What two devices wrote is merged page by page, then paragraph by paragraph,
+  and row by row and cell by cell in a database. When both changed the same
+  paragraph, the page written last shows, and the other one can be put back from
+  the panel.
+- What one device deletes goes everywhere, unless another one changed it
+  meanwhile: it is kept then. A page whose parent is gone goes to the top of the
+  list. A picture that a page still shows stays.
+- The sync stops while the notebook is locked. **Erase everything** forgets the
+  storage on this device first; the copy there, and your other devices, keep
+  theirs.
+- The storage sees an address, dates and the size of the file, never a title. The
+  setup code is all it takes to read the copy: keep it like a passphrase.
+
+The application's `connect-src 'none'` does not change. A hidden frame does the
+sending: `localkeep.html`, a page of this same site, loaded once a storage is set
+up, whose own policy allows requests and nothing else. That is why `frame-src`
+says `'self'` in both documents.
+
+[lk]: https://github.com/maxgfr/localkeep
+
 ## Sharing a page
 
 There is no server, so a shared page is a **copy**. Everything else follows from
@@ -192,7 +228,15 @@ pictures, the index) is encrypted with XChaCha20-Poly1305 under one random
 256-bit key, with the record's location in the authenticated data, so a record
 copied over another fails to open instead of being silently swapped. This is
 symmetric encryption only: there is no key exchange, post-quantum or otherwise,
-because nothing is sent to anyone.
+because Nook sends nothing to anyone. The copy on a storage of your own is sealed
+by localkeep, with pqbox as well, under a key of its own that is in the setup
+code. What localkeep stores on this device (that key, the access token, its
+safety copies) is encrypted under a key kept in the vault, behind the passphrase
+if there is one.
+
+`connect-src 'none'` protects against a mistake, not against malicious code: code
+running in the page could ask `localkeep.html` to send something for it, as it
+could already open a link. The guard on the published bundle is there for that.
 
 **By default the key is stored in the browser, next to the notes.** The notes
 are ciphertext on disk, but whoever can read this browser's storage — a copy
@@ -247,6 +291,7 @@ pnpm dev        # development server
 pnpm test       # core tests, no browser
 pnpm verify     # types, lint, tests, build, network guard
 pnpm smoke      # drives a real browser through the whole product
+pnpm e2e        # the sync, between two browsers (pnpm exec playwright install chromium)
 ```
 
 `pnpm smoke` writes into `.smoke/`, which is gitignored: the browser profile it
